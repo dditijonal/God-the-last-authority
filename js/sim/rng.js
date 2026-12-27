@@ -1,87 +1,94 @@
 /*
- * 시드 기반 난수 (xorshift32)
- * 세계 상태(world.meta.rngState)에 난수 상태를 저장하므로
- * 저장/불러오기 후에도 같은 흐름을 이어갈 수 있습니다.
+ * 결정론적 난수 (xorshift32) + 공용 수학 유틸
+ * 월드의 rngState 만 저장하면 같은 시드로 항상 같은 결과가 나옵니다.
  */
 
 export function normalizeSeed(seed) {
-  let h = 2166136261 >>> 0;
-  const str = String(seed ?? Date.now());
-  for (let i = 0; i < str.length; i++) {
-    h ^= str.charCodeAt(i);
-    h = Math.imul(h, 16777619) >>> 0;
-  }
-  if (h === 0) h = 0x9e3779b9;
-  return h >>> 0;
+  let s = (Number(seed) | 0) >>> 0;
+  if (s === 0) s = 0x9e3779b9;
+  return s;
 }
 
-export function createRng(seed) {
-  let state = normalizeSeed(seed);
-  const next = () => {
-    state ^= state << 13;
-    state ^= state >>> 17;
-    state ^= state << 5;
-    state >>>= 0;
-    return state / 4294967296;
-  };
-  return {
-    next,
-    float: (a, b) => a + next() * (b - a),
-    int: (a, b) => Math.floor(a + next() * (b - a + 1)),
-    chance: (p) => next() < p,
-    pick: (arr) => arr[Math.floor(next() * arr.length)],
-    shuffle: (arr) => {
-      const out = arr.slice();
-      for (let i = out.length - 1; i > 0; i--) {
-        const j = Math.floor(next() * (i + 1));
-        [out[i], out[j]] = [out[j], out[i]];
-      }
-      return out;
-    }
-  };
+export function nextRandom(world) {
+  let s = world.rngState | 0;
+  s ^= s << 13;
+  s ^= s >>> 17;
+  s ^= s << 5;
+  world.rngState = s | 0;
+  if (world.rngState === 0) world.rngState = 0x6d2b79f5;
+  return (world.rngState >>> 0) / 4294967296;
 }
 
-/* world 상태에 저장되는 난수 한 번 뽑기 */
-export function rand(world) {
-  let x = (world.meta.rngState | 0) || 0x6d2b79f5;
-  x ^= x << 13;
-  x ^= x >>> 17;
-  x ^= x << 5;
-  world.meta.rngState = x | 0;
-  return (x >>> 0) / 4294967296;
+export function rand(world, min = 0, max = 1) {
+  return min + nextRandom(world) * (max - min);
 }
 
-export function randFloat(world, a, b) {
-  return a + rand(world) * (b - a);
+export function randInt(world, min, maxInclusive) {
+  return Math.floor(rand(world, min, maxInclusive + 1));
 }
 
-export function randInt(world, a, b) {
-  return Math.floor(a + rand(world) * (b - a + 1));
+export function chance(world, p) {
+  return nextRandom(world) < p;
 }
 
-export function randChance(world, p) {
-  return rand(world) < p;
-}
-
-export function randPick(world, arr) {
+export function pick(world, arr) {
   if (!arr || arr.length === 0) return undefined;
-  return arr[Math.floor(rand(world) * arr.length)];
+  return arr[Math.floor(nextRandom(world) * arr.length) % arr.length];
 }
 
-export function randShuffle(world, arr) {
-  const out = arr.slice();
-  for (let i = out.length - 1; i > 0; i--) {
-    const j = Math.floor(rand(world) * (i + 1));
-    [out[i], out[j]] = [out[j], out[i]];
+export function shuffle(world, arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(nextRandom(world) * (i + 1));
+    const tmp = arr[i]; arr[i] = arr[j]; arr[j] = tmp;
   }
-  return out;
+  return arr;
 }
 
+/* ── 수학 유틸 ── */
 export function clamp(v, min, max) {
   return v < min ? min : v > max ? max : v;
 }
 
-export function round(v, digits = 2) {
-  const p = 10 ** digits;
-  return Math.round(v * p) / p;
+export function lerp(a, b, t) {
+  return a + (b - a) * t;
+}
+
+export function dist2(x1, y1, x2, y2) {
+  const dx = x2 - x1, dy = y2 - y1;
+  return dx * dx + dy * dy;
+}
+
+export function dist(x1, y1, x2, y2) {
+  return Math.hypot(x2 - x1, y2 - y1);
+}
+
+/* 타일 좌표 기반 결정론적 해시 (0..1) — 지형 베리에이션용 */
+export function hash2d(x, y, seed = 0) {
+  let h = (x * 374761393 + y * 668265263 + seed * 2147483647) | 0;
+  h = (h ^ (h >>> 13)) * 1274126177 | 0;
+  h = h ^ (h >>> 16);
+  return (h >>> 0) / 4294967296;
+}
+
+export function valueNoise2d(x, y, seed = 0) {
+  const xi = Math.floor(x), yi = Math.floor(y);
+  const xf = x - xi, yf = y - yi;
+  const sx = xf * xf * (3 - 2 * xf);
+  const sy = yf * yf * (3 - 2 * yf);
+  const a = hash2d(xi, yi, seed);
+  const b = hash2d(xi + 1, yi, seed);
+  const c = hash2d(xi, yi + 1, seed);
+  const d = hash2d(xi + 1, yi + 1, seed);
+  return lerp(lerp(a, b, sx), lerp(c, d, sx), sy);
+}
+
+export function fbm2d(x, y, seed = 0, octaves = 4) {
+  let amp = 0.5, freq = 1, sum = 0, norm = 0;
+  for (let i = 0; i < octaves; i++) {
+    sum += valueNoise2d(x * freq, y * freq, seed + i * 101) * amp;
+    norm += amp;
+    amp *= 0.5;
+    freq *= 2;
+  }
+  return sum / norm;
 }

@@ -1,15 +1,16 @@
 #!/usr/bin/env node
 /*
- * GOD: THE LAST AUTHORITY — 정적 검증 스크립트 (npm run check)
+ * GOD: THE LAST AUTHORITY v3.0.0 — 정적 검증 스크립트 (npm run check)
  * 1) 모든 JS 모듈 구문 검사 (node --check)
  * 2) 상대 import 경로 존재 + 외부 CDN/HTTP 의존 0건 확인 (무료·무서버 원칙)
  * 3) index.html 참조 파일 + script module 경로 존재
- * 4) sw.js CACHE_VERSION = gtla-v2.0.0, APP_SHELL 무결성(모든 런타임 파일 포함)
+ * 4) sw.js CACHE_VERSION = gtla-v3.0.0, APP_SHELL 무결성(모든 런타임 파일 포함)
  * 5) manifest.json 유효성 + 아이콘 PNG 실제 크기(192/512) 확인
  * 6) 정적 버튼 배선: index.html 의 모든 <button> 이 id 또는 data-action 을 갖고,
  *    모든 data-action 이름이 main.js 의 action('...') 레지스트리에 등록되어 있는지 확인
- * 7) data-change / data-input 핸들러 존재 확인
- * 8) 필수 모듈 존재 + 금지 패턴(TODO·미구현·가짜 버튼·href="#") 0건 확인
+ * 7) main.js byId(...) / getElementById(...) 로 찾는 id 가 index.html 에 존재하는지 확인
+ * 8) 필수 모듈 존재 + 금지 패턴(TODO·FIXME·미구현·가짜 버튼) 0건 + Three.js 제거 확인
+ * 9) package.json / README 품질 키워드 / 버전 일치
  */
 import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -70,18 +71,19 @@ for (const f of jsFiles) {
       const target = resolve(dirname(f), spec);
       if (existsSync(target)) ok();
       else fail(`${rel(f)} → 없는 import 대상: ${spec}`);
+    } else {
+      fail(`${rel(f)} → 로컬 상대경로가 아닌 import: ${spec}`);
     }
   }
 }
 const cdnPattern = /(cdn\.jsdelivr|unpkg\.com|cdnjs\.|googleapis\.com|gstatic\.com|mediapipe|https?:\/\/)/;
 for (const f of runtimeFiles) {
-  if (rel(f) === 'js/vendor/three.js') continue; // MIT 라이선스 헤더의 URL/주석 허용
   const src = readFileSync(f, 'utf8');
   const lineHit = src.split('\n').findIndex((line) => cdnPattern.test(line));
   if (lineHit >= 0) fail(`${rel(f)}:${lineHit + 1} → 외부 URL/CDN 참조 발견: ${src.split('\n')[lineHit].trim().slice(0, 100)}`);
   else ok();
 }
-if (externalImports === 0) console.log('  외부 import 0건 · 런타임 CDN 참조 0건 (Three.js 로컬 벤더 사용)');
+console.log('  외부 import 0건 · 런타임 CDN/HTTP 참조 0건 (100% 로컬 ES Module)');
 
 /* 3) index.html 참조 */
 section('3. index.html 참조 무결성');
@@ -100,14 +102,19 @@ if (!/type="module"[^>]+src="\.\/js\/main\.js"/.test(html)) fail('index.html 에
 else ok();
 if (/href="#"|javascript:/.test(html)) fail('index.html 에 href="#" 또는 javascript: 링크(가짜 버튼) 발견');
 else ok();
+if (!/<canvas id="game-canvas"/.test(html)) fail('index.html 에 2D 캔버스 #game-canvas 없음'); else ok();
+if (!/id="chat-input"/.test(html)) fail('index.html 에 신의 말씀 입력창 #chat-input 없음'); else ok();
 console.log(`  index.html 로컬 참조: ${refCount}개`);
 
 /* 4) sw.js */
 section('4. sw.js PWA 캐시 무결성');
 const swSrc = readFileSync(join(ROOT, 'sw.js'), 'utf8');
 const cv = swSrc.match(/const CACHE_VERSION\s*=\s*'([^']+)'/);
-if (!cv || cv[1] !== 'gtla-v2.0.0') fail(`sw.js CACHE_VERSION 이 gtla-v2.0.0 이 아님: ${cv ? cv[1] : '없음'}`);
+if (!cv || cv[1] !== 'gtla-v3.0.0') fail(`sw.js CACHE_VERSION 이 gtla-v3.0.0 이 아님: ${cv ? cv[1] : '없음'}`);
 else ok();
+const constSrc = readFileSync(join(ROOT, 'js/config/constants.js'), 'utf8');
+const ccv = constSrc.match(/export const CACHE_VERSION\s*=\s*'([^']+)'/);
+if (!ccv || ccv[1] !== 'gtla-v3.0.0') fail('constants.js CACHE_VERSION 불일치'); else ok();
 const shellMatch = swSrc.match(/APP_SHELL\s*=\s*\[([\s\S]*?)\];/);
 if (shellMatch) {
   const items = [...shellMatch[1].matchAll(/'([^']+)'/g)].map((x) => x[1]);
@@ -119,7 +126,7 @@ if (shellMatch) {
   }
   for (const f of jsFiles) {
     const r = './' + rel(f);
-    if (r === './sw.js' || r === './vite.config.js') continue; // sw.js 자신과 Vite 설정은 캐시 대상 아님
+    if (r === './sw.js' || r === './vite.config.js') continue; // sw.js 자신·Vite 설정은 캐시 대상 아님
     if (!items.includes(r)) fail(`sw.js APP_SHELL 에 누락된 JS: ${r}`);
   }
   for (const extra of ['./index.html', './styles.css', './manifest.json', './icons/icon-192.png', './icons/icon-512.png']) {
@@ -134,7 +141,8 @@ try {
   const man = JSON.parse(readFileSync(join(ROOT, 'manifest.json'), 'utf8'));
   ok();
   if (!man.start_url) fail('manifest start_url 없음'); else ok();
-  if (man.theme_color !== '#05070d') fail('manifest theme_color 불일치'); else ok();
+  if (man.theme_color !== '#0b1f33') fail(`manifest theme_color 불일치: ${man.theme_color}`); else ok();
+  if (!/v3\.0\.0|WorldBox/.test(man.description || '')) fail('manifest description 에 v3.0.0 / WorldBox 표기 누락'); else ok();
   const expected = { './icons/icon-192.png': 192, './icons/icon-512.png': 512 };
   for (const ic of man.icons || []) {
     const p = join(ROOT, ic.src.replace(/^\.\//, ''));
@@ -157,6 +165,12 @@ const mainSrc = readFileSync(join(ROOT, 'js/main.js'), 'utf8');
 const registered = new Set([...mainSrc.matchAll(/\baction\('([\w-]+)'/g)].map((x) => x[1]));
 const htmlButtons = [...html.matchAll(/<button\b([^>]*)>/g)].map((m) => m[1]);
 let buttonCount = 0;
+function jsSourcesContain(text) {
+  for (const f of jsFiles) {
+    if (readFileSync(f, 'utf8').includes(`'${text}'`)) return true;
+  }
+  return false;
+}
 for (const attrs of htmlButtons) {
   buttonCount++;
   const idM = attrs.match(/\bid="([^"]+)"/);
@@ -165,24 +179,16 @@ for (const attrs of htmlButtons) {
     if (!registered.has(actM[1])) fail(`index.html 버튼 data-action="${actM[1]}" 가 main.js action 레지스트리에 없음`);
     else ok();
   } else if (idM) {
-    const needle = `'${idM[1]}'`;
-    if (!mainSrc.includes(needle) && !jsSourcesContain(idM[1])) fail(`index.html 버튼 id="${idM[1]}" 가 어떤 스크립트에서도 사용되지 않음`);
+    if (!jsSourcesContain(idM[1])) fail(`index.html 버튼 id="${idM[1]}" 가 어떤 스크립트에서도 사용되지 않음`);
     else ok();
   } else {
     fail(`index.html <button> 에 id 도 data-action 도 없음: ${attrs.slice(0, 60)}`);
   }
 }
-function jsSourcesContain(text) {
-  for (const f of jsFiles) {
-    if (f.endsWith('vendor/three.js')) continue;
-    if (readFileSync(f, 'utf8').includes(`'${text}'`)) return true;
-  }
-  return false;
-}
 /* 동적 HTML(js/ui/*.js, js/main.js)의 data-action */
 const usedActions = new Set();
+for (const m of html.matchAll(/data-action="([\w-]+)"/g)) usedActions.add(m[1]);
 for (const f of jsFiles) {
-  if (f.endsWith('vendor/three.js')) continue;
   const src = readFileSync(f, 'utf8');
   for (const m of src.matchAll(/data-action="([\w-]+)"/g)) usedActions.add(m[1]);
 }
@@ -190,54 +196,44 @@ for (const name of usedActions) {
   if (!registered.has(name)) fail(`data-action="${name}" 가 action 레지스트리에 등록되지 않음`);
   else ok();
 }
-const unusedRegistered = [...registered].filter((n) => !usedActions.has(n) && !html.includes(`data-action="${n}"`) && !mainSrc.includes(`runAction('${n}'`));
+const unusedRegistered = [...registered].filter((n) => !usedActions.has(n));
 console.log(`  index.html 버튼 ${buttonCount}개 · 등록 action ${registered.size}개 · 사용 data-action ${usedActions.size}개`);
-if (unusedRegistered.length && unusedRegistered.length <= 6) console.log(`  참고(직접 호출 전용 action): ${unusedRegistered.join(', ')}`);
+if (unusedRegistered.length) console.log(`  참고(직접 호출 전용 action): ${unusedRegistered.join(', ')}`);
 
-/* 7) data-change / data-input */
-section('7. change/input 핸들러 연결');
-const changeNames = new Set();
+/* 7) DOM id 참조 일치 */
+section('7. main.js / UI 의 id 참조 ↔ index.html 일치');
+const htmlIds = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
+const referencedIds = new Set();
+const byIdRe = /byId\('([\w-]+)'\)/g;
+let bm;
+while ((bm = byIdRe.exec(mainSrc))) referencedIds.add(bm[1]);
+const getElRe = /getElementById\('([\w-]+)'\)/g;
 for (const f of jsFiles) {
-  if (f.endsWith('vendor/three.js')) continue;
   const src = readFileSync(f, 'utf8');
-  for (const m of src.matchAll(/data-change="([\w-]+)"/g)) changeNames.add(m[1]);
+  let gm;
+  while ((gm = getElRe.exec(src))) referencedIds.add(gm[1]);
 }
-for (const n of changeNames) {
-  if (!registered.has(n)) fail(`data-change="${n}" 핸들러가 registers 되지 않음`);
+for (const id of referencedIds) {
+  if (!htmlIds.has(id)) fail(`스크립트가 찾는 id #${id} 가 index.html 에 없음`);
   else ok();
 }
-const inputNames = new Set();
-for (const f of jsFiles) {
-  if (f.endsWith('vendor/three.js')) continue;
-  const src = readFileSync(f, 'utf8');
-  for (const m of src.matchAll(/data-input="([\w-]+)"/g)) inputNames.add(m[1]);
-}
-for (const n of inputNames) {
-  if (!mainSrc.includes(`'${n}'`)) fail(`data-input="${n}" 이 main.js input 핸들러에 없음`);
+for (const mustId of ['game-canvas', 'chat-input', 'inspector', 'poss-action-bar', 'joystick', 'guide-modal', 'chronicle-modal', 'map-modal', 'breaking-news', 'toast', 'dock', 'brush-row']) {
+  if (!htmlIds.has(mustId)) fail(`필수 UI id 누락: #${mustId}`);
   else ok();
 }
-console.log(`  data-change: ${[...changeNames].join(', ') || '없음'} · data-input: ${[...inputNames].join(', ') || '없음'}`);
+console.log(`  참조 id ${referencedIds.size}개 · index.html id ${htmlIds.size}개`);
 
 /* 8) 필수 모듈 + 금지 패턴 */
-section('8. 필수 모듈 · 금지 패턴');
+section('8. 필수 모듈 · 금지 패턴 · Three.js 제거');
 const required = [
   'index.html', 'styles.css', 'manifest.json', 'sw.js', 'README_KO.md', 'package.json', 'vite.config.js',
   'icons/icon-192.png', 'icons/icon-512.png',
-  'js/main.js', 'js/vendor/three.js',
-  'js/config/constants.js',
-  'js/data/earthLocations.js', 'js/data/names.js',
-  'js/sim/worldState.js', 'js/sim/engine.js', 'js/sim/humans.js', 'js/sim/civilization.js', 'js/sim/powers.js',
-  'js/sim/science.js', 'js/sim/religion.js', 'js/sim/diplomacy.js', 'js/sim/history.js',
-  'js/sim/climate.js', 'js/sim/time.js', 'js/sim/geo.js', 'js/sim/rng.js',
-  'js/engine/earthScene.js', 'js/engine/earthTexture.js', 'js/engine/humanView.js', 'js/engine/postfx.js',
-  'js/engine/lod.js', 'js/engine/adaptive.js', 'js/engine/rendererState.js', 'js/engine/proceduralMath.js',
-  'js/engine/disposal.js',
-  'js/storage/worldStore.js',
-  'js/sim/humanActions.js', 'js/sim/commandParser.js',
-  'js/data/powers100.js', 'js/data/lifeEvents240.js',
-  'js/engine/vfx.js', 'js/engine/sound.js',
-  'js/ui/dom.js', 'js/ui/labels.js', 'js/ui/globeControls.js', 'js/ui/leftPanel.js', 'js/ui/rightPanel.js',
-  'js/ui/hud.js', 'js/ui/humanViewUI.js', 'js/ui/guideModal.js',
+  'js/main.js', 'js/config/constants.js', 'js/data/names.js',
+  'js/sim/rng.js', 'js/sim/history.js', 'js/sim/events.js', 'js/sim/terrain.js', 'js/sim/creatures.js',
+  'js/sim/kingdoms.js', 'js/sim/disasters.js', 'js/sim/playerMode.js', 'js/sim/brushes.js',
+  'js/sim/commands.js', 'js/sim/storage.js', 'js/sim/world.js',
+  'js/engine/camera.js', 'js/engine/audio.js', 'js/engine/input.js', 'js/engine/renderer.js',
+  'js/ui/toolbar.js', 'js/ui/inspector.js', 'js/ui/chatBar.js', 'js/ui/guideModal.js', 'js/ui/hud.js',
   'scripts/check.mjs', 'scripts/test.mjs'
 ];
 for (const r of required) {
@@ -245,41 +241,40 @@ for (const r of required) {
 }
 const forbidden = [/\bTODO\b/, /\bFIXME\b/, /미구현/, /not implemented/i, /coming soon/i, /lorem ipsum/i];
 for (const f of jsFiles) {
-  if (f.endsWith('vendor/three.js')) continue;
   const src = readFileSync(f, 'utf8');
   for (const re of forbidden) {
     if (re.test(src)) fail(`${rel(f)} → 금지 패턴 ${re} 발견`);
   }
 }
-ok();
+if (existsSync(join(ROOT, 'js/vendor'))) fail('구버전 js/vendor 폴더가 남아 있습니다 (Three.js 제거 대상)');
+else ok();
+if (/\bTHREE\b/.test(mainSrc)) fail('main.js 에 Three.js 잔재(THREE) 발견'); else ok();
+let brushCount = 0;
+const brushIdMatches = [...constSrc.matchAll(/\{\s*id:\s*'([\w-]+)',\s*cat:\s*'(terrain|life|disaster|civ)'/g)];
+brushCount = brushIdMatches.length;
+if (brushCount < 30) fail(`브러시 정의 수가 부족함: ${brushCount}개 (30개 이상 필요)`);
+else ok();
+console.log(`  필수 모듈 ${required.length}개 확인 · 브러시 ${brushCount}종 · 금지 패턴 0건 · Three.js 제거 확인`);
 
 /* 9) package.json / README / 버전 일치 */
 section('9. 버전 · 문서');
 try {
   const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
-  if (pkg.version !== '2.0.0') fail(`package.json version 이 2.0.0 이 아님: ${pkg.version}`); else ok();
+  if (pkg.version !== '3.0.0') fail(`package.json version 이 3.0.0 이 아님: ${pkg.version}`); else ok();
   if (pkg.type !== 'module') fail('package.json type: module 아님'); else ok();
   if (!pkg.scripts || !pkg.scripts.check || !pkg.scripts.test) fail('package.json scripts check/test 누락'); else ok();
 } catch (e) { fail('package.json 파싱 실패: ' + e.message); }
 const readmePath = join(ROOT, 'README_KO.md');
 if (existsSync(readmePath)) {
   const rd = readFileSync(readmePath, 'utf8');
-  for (const kw of ['PHASE 1', 'PHASE 7', 'iPad', 'GitHub Pages', 'IndexedDB', '실제 기준', '절차 생성', 'WebGPU', 'v2.0.0', '신의 말씀', '단축키']) {
+  const kws = ['v3.0.0', '월드박스', 'WorldBox Plus', 'iPad', 'GitHub Pages', 'IndexedDB', '신의 말씀', '단축키',
+    '직접 조종', '좀비', '드래곤', '브러시', 'PWA', '토네이도', '핵폭탄', '주민', '연대기', '자동 저장'];
+  for (const kw of kws) {
     if (!rd.includes(kw)) fail(`README_KO.md 에 "${kw}" 안내 누락`);
     else ok();
   }
+  if (!/v2\.0\.0-3d/.test(rd)) fail('README_KO.md 에 v2.0.0-3d 태그 보존 안내 누락'); else ok();
 } else fail('README_KO.md 없음');
-
-/* 10) three.js 로컬 벤더 확인 */
-section('10. 로컬 Three.js 벤더');
-const threePath = join(ROOT, 'js/vendor/three.js');
-if (existsSync(threePath)) {
-  const t = readFileSync(threePath, 'utf8');
-  if (t.includes('Three.js Authors') && /SPDX-License-Identifier: MIT/.test(t)) ok(); else fail('three.js 라이선스 헤더 없음');
-  if (/const t="169"/.test(t) || /REVISION/.test(t)) ok(); else fail('three.js 버전(r169) 확인 실패');
-  const hasWebGPU = t.includes('WebGPURenderer');
-  console.log(`  js/vendor/three.js: ${Math.round(t.length / 1024)}KB, r169, MIT, WebGPURenderer 포함=${hasWebGPU}`);
-} else fail('js/vendor/three.js 없음');
 
 console.log(`\n결과: ${errors === 0 ? '✅ 통과' : '❌ 실패'} (검사 ${checks}건, 오류 ${errors}건)`);
 process.exit(errors === 0 ? 0 : 1);

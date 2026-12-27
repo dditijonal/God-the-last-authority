@@ -1,244 +1,263 @@
 /*
- * GOD: THE LAST AUTHORITY — 전역 상수 / 설정
- * PHASE 1~7 통합 + v2.0.0 대업그레이드 (신의 말씀·대재난 VFX·표면 LOD·인간 행동)
- * 모든 값은 실제 시뮬레이션·렌더링 엔진이 직접 참조합니다.
+ * GOD: THE LAST AUTHORITY v3.0.0 — WorldBox Plus Edition
+ * 공용 상수: 타일 · 브러시 · 시간 · 왕국 팔레트 · 직업/특성 라벨
+ * 모든 모듈이 공유하는 순수 데이터만 둡니다 (DOM/Node 양쪽에서 안전).
  */
 
-export const VERSION = '2.0.0';
-export const APP_TITLE = 'GOD: THE LAST AUTHORITY';
-export const SCHEMA_VERSION = 1;
-export const SAVE_KEY = 'gtla-main-save';
-export const DB_NAME = 'gtla-world-db';
+export const APP_VERSION = '3.0.0';
+export const CACHE_VERSION = 'gtla-v3.0.0';
+export const SAVE_VERSION = 3;
+
+/* ── 맵 해상도 ── */
+export const MAP_W = 168;
+export const MAP_H = 105;
+export const TILE_PX = 16;        // 오프스크린 지형 캔버스: 타일당 픽셀
+export const TERRITORY_PX = 8;    // 오프스크린 국경 캔버스: 타일당 픽셀
+
+/* ── 시간 ── */
+export const DAYS_PER_SECOND = 15;   // 1배속에서 1초 = 15일 (1년 ≈ 24초)
+export const VISUAL_DAY_SECONDS = 90; // 낮/밤 시각 연출 주기 (1배속 기준 초)
+export const SIM_DT_MAX = 0.05;
+export const MAX_HISTORY = 400;
+export const MAX_POP_PER_KINGDOM = 80;
+export const MAX_BUILDINGS_PER_KINGDOM = 46;
+
+/* ── 저장 ── */
+export const DB_NAME = 'gtla-v3-db';
 export const DB_STORE = 'worlds';
-export const CACHE_VERSION_NAME = 'gtla-v2.0.0';
+export const SAVE_KEY = 'autosave';
+export const AUTOSAVE_REAL_SEC = 25;
 
-/* ── 시간 시스템 ─────────────────────────────────────────────
- * 1x = 실제 1초에 게임 시간 1시간 (3600초).
- * → 1배속: 하루 24초 · 100배속: 하루 0.24초, 1년 약 88초.
- * 렌더링(rAF)과 분리된 고정 틱(FIXED_STEP)으로 시뮬레이션을 진행합니다.
- */
-export const FIXED_STEP = 0.1;
-export const GAME_SECONDS_PER_REAL_SECOND = 3600;
-export const MAX_CATCHUP_STEPS = 8;
-export const EPOCH_START = { year: 2026, month: 1, day: 1, hour: 0, minute: 0, second: 0 };
+/* ── 타일 ── */
+export const TILE = Object.freeze({
+  DEEP: 0,
+  SHALLOW: 1,
+  SAND: 2,
+  GRASS: 3,
+  FOREST: 4,
+  MOUNTAIN: 5,
+  SNOW: 6,
+  LAVA: 7,
+  ICE: 8,
+  FARM: 9
+});
 
-export const SPEED_OPTIONS = [
-  { value: 0, label: '정지', icon: '⏸' },
-  { value: 1, label: '1x', icon: '' },
-  { value: 2, label: '2x', icon: '' },
-  { value: 5, label: '5x', icon: '' },
-  { value: 10, label: '10x', icon: '' },
-  { value: 100, label: '100x', icon: '' }
-];
+export const TILE_COUNT = 10;
 
-/* 시뮬레이션 내부 시스템 주기 (게임 초) */
-export const SIM_INTERVALS = {
-  humans: 3600,          // 1게임 시간마다 주요 인물 행동
-  population: 86400,     // 1게임 일마다 집단 인구(출생·사망·이동) 집계
-  civilization: 86400,   // 1게임 일마다 경제·정치
-  science: 86400,        // 1게임 일마다 과학 연구
-  religion: 604800,      // 7게임 일마다 종교 조직·신앙도
-  diplomacy: 2592000,    // 30게임 일마다 외교·전쟁 진행
-  weather: 21600,        // 6게임 시간마다 날씨 자동 변화
-  autosaveGameDays: 1    // 게임 1일마다 자동 저장 후보
-};
+export const TILE_INFO = Object.freeze({
+  [TILE.DEEP]:     { id: 0, key: 'deep',     name: '깊은 바다', emoji: '🌊' },
+  [TILE.SHALLOW]:  { id: 1, key: 'shallow',  name: '얕은 바다', emoji: '💧' },
+  [TILE.SAND]:     { id: 2, key: 'sand',     name: '모래',     emoji: '🏖️' },
+  [TILE.GRASS]:    { id: 3, key: 'grass',    name: '초원',     emoji: '🌿' },
+  [TILE.FOREST]:   { id: 4, key: 'forest',   name: '숲',       emoji: '🌳' },
+  [TILE.MOUNTAIN]: { id: 5, key: 'mountain', name: '산',       emoji: '⛰️' },
+  [TILE.SNOW]:     { id: 6, key: 'snow',     name: '설산',     emoji: '🏔️' },
+  [TILE.LAVA]:     { id: 7, key: 'lava',     name: '용암',     emoji: '🌋' },
+  [TILE.ICE]:      { id: 8, key: 'ice',      name: '얼음',     emoji: '🧊' },
+  [TILE.FARM]:     { id: 9, key: 'farm',     name: '농지',     emoji: '🌾' }
+});
 
-/* ── 화질 등급 (적응형 화질·수동 설정 공용) ───────────────── */
-export const QUALITY_PRESETS = {
-  high: {
-    key: 'high', label: '고',
-    textureSize: 2048, cloudSize: 1024, cloudCount: 1,
-    maxPixelRatio: 2.0, minPixelRatio: 0.75, startPixelRatio: 2.0,
-    particleScale: 1.0, starCount: 2600, maxMarkers: 80,
-    shadows: true, postfx: true, antialias: true,
-    bloomStrength: 0.38, shadowMapSize: 1024
+const WALKABLE = new Set([TILE.SAND, TILE.GRASS, TILE.FOREST, TILE.SNOW, TILE.ICE, TILE.FARM]);
+const WATER = new Set([TILE.DEEP, TILE.SHALLOW]);
+const FLAMMABLE = new Set([TILE.GRASS, TILE.FOREST, TILE.FARM]);
+
+export function isWalkableTile(t) { return WALKABLE.has(t); }
+export function isWaterTile(t) { return WATER.has(t); }
+export function isFlammableTile(t) { return FLAMMABLE.has(t); }
+export function isLandTile(t) { return t === TILE.MOUNTAIN || WALKABLE.has(t); }
+
+/* ── 브러시 크기 ── */
+export const BRUSH_SIZES = Object.freeze({
+  S: { key: 'S', radius: 2, label: 'S' },
+  M: { key: 'M', radius: 4, label: 'M' },
+  L: { key: 'L', radius: 7, label: 'L' }
+});
+
+/* ── 브러시 카테고리 & 목록 ── */
+export const BRUSH_CATEGORIES = Object.freeze([
+  { id: 'terrain',  emoji: '🌍', label: '지형' },
+  { id: 'life',     emoji: '🧬', label: '생명' },
+  { id: 'disaster', emoji: '💥', label: '재난' },
+  { id: 'civ',      emoji: '👑', label: '문명' }
+]);
+
+export const BRUSHES = Object.freeze([
+  /* 🌍 지형 (10) */
+  { id: 'deep',     cat: 'terrain', emoji: '🌊', label: '깊은 바다', mode: 'paint', tile: TILE.DEEP,     cd: 50, hint: '드래그해서 깊은 바다를 칠하세요' },
+  { id: 'shallow',  cat: 'terrain', emoji: '💧', label: '얕은 바다', mode: 'paint', tile: TILE.SHALLOW,  cd: 50, hint: '해안의 얕은 여울을 칠하세요' },
+  { id: 'sand',     cat: 'terrain', emoji: '🏖️', label: '모래',     mode: 'paint', tile: TILE.SAND,     cd: 50, hint: '따뜻한 모래 해변' },
+  { id: 'grass',    cat: 'terrain', emoji: '🌿', label: '초원',     mode: 'paint', tile: TILE.GRASS,    cd: 50, hint: '싱그러운 초원' },
+  { id: 'forest',   cat: 'terrain', emoji: '🌳', label: '숲',       mode: 'paint', tile: TILE.FOREST,   cd: 50, hint: '나무가 우거진 숲' },
+  { id: 'mountain', cat: 'terrain', emoji: '⛰️', label: '산',       mode: 'paint', tile: TILE.MOUNTAIN, cd: 50, hint: '험준한 산맥 (이동 불가)' },
+  { id: 'snow',     cat: 'terrain', emoji: '🏔️', label: '설산',     mode: 'paint', tile: TILE.SNOW,     cd: 50, hint: '눈 덮인 설산' },
+  { id: 'lava',     cat: 'terrain', emoji: '🌋', label: '용암',     mode: 'paint', tile: TILE.LAVA,     cd: 70, hint: '끓는 용암 (닿으면 소멸)' },
+  { id: 'ice',      cat: 'terrain', emoji: '🧊', label: '얼음',     mode: 'paint', tile: TILE.ICE,      cd: 50, hint: '미끄러운 빙판' },
+  { id: 'farm',     cat: 'terrain', emoji: '🌾', label: '농지',     mode: 'paint', tile: TILE.FARM,     cd: 50, hint: '비옥한 농토 — 작물이 자랍니다' },
+
+  /* 🧬 생명 (9) */
+  { id: 'human',    cat: 'life', emoji: '🧑', label: '인간',   mode: 'point', cd: 240, hint: '클릭: 새 왕국 건국 / 기존 마을에 합류' },
+  { id: 'sheep',    cat: 'life', emoji: '🐑', label: '양',     mode: 'point', cd: 180, hint: '평화로운 양 떼를 풀어 놓으세요' },
+  { id: 'wolf',     cat: 'life', emoji: '🐺', label: '늑대',   mode: 'point', cd: 180, hint: '양과 외로운 주민을 노립니다' },
+  { id: 'zombie',   cat: 'life', emoji: '🧟', label: '좀비',   mode: 'point', cd: 220, hint: '물린 인간이 좀비로 감염됩니다!' },
+  { id: 'dragon',   cat: 'life', emoji: '🐉', label: '드래곤', mode: 'point', cd: 700, hint: '하늘을 날며 마을과 군대를 불태웁니다' },
+  { id: 'murderer', cat: 'life', emoji: '🔪', label: '살인범', mode: 'point', cd: 420, hint: '붉은 해골 — 주민을 습격하고 치안을 무너뜨립니다' },
+  { id: 'hero',     cat: 'life', emoji: '🦸', label: '영웅',   mode: 'point', cd: 420, hint: '황금 망토 — 좀비·드래곤·살인범을 사냥합니다' },
+  { id: 'priest',   cat: 'life', emoji: '🙏', label: '성직자', mode: 'point', cd: 300, hint: '전도와 축복으로 신앙을 높입니다' },
+  { id: 'scholar',  cat: 'life', emoji: '🎓', label: '학자',   mode: 'point', cd: 300, hint: '연구로 왕국의 기술 시대를 발전시킵니다' },
+
+  /* 💥 재난 (10) */
+  { id: 'lightning',  cat: 'disaster', emoji: '⚡', label: '번개',       mode: 'point', cd: 140, hint: '드래그해서 연속 벼락을 내리세요' },
+  { id: 'meteor',     cat: 'disaster', emoji: '☄️', label: '운석',       mode: 'point', cd: 480, hint: '하늘에서 사선 낙하 → 대폭발 + 분화구' },
+  { id: 'nuke',       cat: 'disaster', emoji: '☢️', label: '핵폭탄',     mode: 'point', cd: 1800, drag: false, hint: '거대 버섯구름 + 방사형 충격파 + 광역 폐허' },
+  { id: 'tornado',    cat: 'disaster', emoji: '🌪️', label: '토네이도',   mode: 'point', cd: 1000, drag: false, hint: '맵을 휘저으며 나무·인간·건물을 날립니다' },
+  { id: 'fire',       cat: 'disaster', emoji: '🔥', label: '불',         mode: 'paint', cd: 90,  hint: '드래그해서 산불을 지르세요 (숲·집으로 번짐)' },
+  { id: 'rain',       cat: 'disaster', emoji: '🌧️', label: '비/물',      mode: 'point', cd: 220, hint: '불을 끄고 농작물을 키웁니다' },
+  { id: 'acid',       cat: 'disaster', emoji: '🧪', label: '역병',       mode: 'point', cd: 420, hint: '산성비·역병 안개 — 질병이 확산됩니다' },
+  { id: 'blessrain',  cat: 'disaster', emoji: '✨', label: '축복 비',    mode: 'point', cd: 500, hint: '황금 별가루 — 회복·행복·불멸 부여' },
+  { id: 'fireworks',  cat: 'disaster', emoji: '🎆', label: '폭죽',       mode: 'point', cd: 260, hint: '화려한 축제 불꽃놀이' },
+  { id: 'earthquake', cat: 'disaster', emoji: '💢', label: '지진',       mode: 'point', cd: 900, drag: false, hint: '땅이 갈라지고 건물이 무너집니다' },
+
+  /* 👑 문명 (5) */
+  { id: 'war',        cat: 'civ', emoji: '⚔️', label: '전쟁 선포',   mode: 'diplomacy', cd: 300, hint: '왕국 두 곳을 차례로 클릭 → 전쟁!' },
+  { id: 'peace',      cat: 'civ', emoji: '🕊️', label: '평화 협정',   mode: 'diplomacy', cd: 300, hint: '왕국 두 곳을 차례로 클릭 → 화해' },
+  { id: 'alliance',   cat: 'civ', emoji: '🤝', label: '동맹',        mode: 'diplomacy', cd: 300, hint: '왕국 두 곳을 차례로 클릭 → 동맹' },
+  { id: 'revolution', cat: 'civ', emoji: '✊', label: '혁명',        mode: 'point', cd: 600, hint: '클릭: 왕이 물러나고 인구가 폭발합니다' },
+  { id: 'techup',     cat: 'civ', emoji: '🏛️', label: '시대 업',     mode: 'point', cd: 500, hint: '클릭: 기적의 시대 발전 (기술 레벨↑)' }
+]);
+
+export const BRUSH_BY_ID = Object.freeze(
+  BRUSHES.reduce((acc, b) => { acc[b.id] = b; return acc; }, {})
+);
+
+/* ── 왕국 색 팔레트 (12색) ── */
+export const KINGDOM_PALETTE = Object.freeze([
+  { name: '로열 블루',   main: '#3f7cff', light: '#8fb4ff', dark: '#234a9e' },
+  { name: '크림슨',      main: '#e5484d', light: '#ff9497', dark: '#8d1f24' },
+  { name: '에메랄드',    main: '#2fa66a', light: '#82d9a8', dark: '#16623d' },
+  { name: '바이올렛',    main: '#8b5cf6', light: '#c3a6ff', dark: '#4f2d9e' },
+  { name: '앰버',        main: '#e69a1f', light: '#ffd27a', dark: '#8a5a08' },
+  { name: '틸',          main: '#14a3b8', light: '#76dbe8', dark: '#075b68' },
+  { name: '로즈',        main: '#e0559c', light: '#ff9fce', dark: '#8a2059' },
+  { name: '라임',        main: '#7cb342', light: '#b5e07d', dark: '#41661b' },
+  { name: '코랄',        main: '#ff7a59', light: '#ffb7a3', dark: '#9e3a20' },
+  { name: '인디고',      main: '#5566d6', light: '#9da8ff', dark: '#26317f' },
+  { name: '골드',        main: '#c9a227', light: '#f4dd82', dark: '#775c0b' },
+  { name: '스카이',      main: '#38a3e0', light: '#8ed3ff', dark: '#125f8d' }
+]);
+
+/* ── 직업 / 역할 ── */
+export const JOB_LABELS = Object.freeze({
+  child: '어린이',
+  citizen: '시민',
+  farmer: '농부',
+  woodcutter: '벌목꾼',
+  builder: '건축가',
+  merchant: '상인',
+  soldier: '병사',
+  guard: '경비병',
+  king: '왕',
+  hero: '영웅',
+  priest: '사제',
+  scholar: '학자',
+  murderer: '살인범',
+  zombie: '좀비'
+});
+
+export const ROLE_LABELS = Object.freeze({
+  citizen: '시민',
+  king: '왕',
+  soldier: '병사',
+  guard: '경비병',
+  hero: '영웅',
+  priest: '사제',
+  scholar: '학자',
+  murderer: '살인범',
+  zombie: '좀비'
+});
+
+export const KIND_LABELS = Object.freeze({
+  human: '인간',
+  sheep: '양',
+  wolf: '늑대',
+  zombie: '좀비',
+  dragon: '드래곤'
+});
+
+export const PERSONALITY_TRAITS = Object.freeze([
+  '용감한', '지혜로운', '친절한', '교활한', '근면한', '낙천적인',
+  '외향적인', '내성적인', '예술가', '탐험가', '사나운', '온화한'
+]);
+
+export const GOVERNMENTS = Object.freeze(['군주제', '공화제', '신권정치', '군사정권', '입헌군주제']);
+
+export const ERA_NAMES = Object.freeze([
+  '석기 시대', '청동기 시대', '철기 시대', '중세', '르네상스', '산업 혁명', '현대', '우주 시대'
+]);
+
+/* ── 외교 ── */
+export const WAR_THRESHOLD = -50;
+export const ALLIANCE_THRESHOLD = 60;
+
+/* ── 생물 기본 능력치 ── */
+export const CREATURE_BASE = Object.freeze({
+  human:  { hp: 60,  speed: 2.15, radius: 0.34 },
+  zombie: { hp: 48,  speed: 1.55, radius: 0.34 },
+  sheep:  { hp: 26,  speed: 1.15, radius: 0.30 },
+  wolf:   { hp: 60,  speed: 2.55, radius: 0.32 },
+  dragon: { hp: 320, speed: 2.75, radius: 0.80 }
+});
+
+/* ── 소리 이름 (AudioEngine 이 합성) ── */
+export const SFX_NAMES = Object.freeze([
+  'click', 'thunder', 'meteor', 'nuke', 'explosion', 'gun', 'pop', 'chime',
+  'quake', 'fire', 'rain', 'roar', 'bite', 'sword', 'arrow', 'coin', 'click2'
+]);
+
+/* ── 시나리오 & 가이드 탭 ── */
+export const GUIDE_TABS = Object.freeze([
+  { id: 'start', emoji: '🚀', label: '10초 시작법' },
+  { id: 'play',  emoji: '🎮', label: '추천 노는 법' },
+  { id: 'cheat', emoji: '📝', label: '명령어 치트시트' }
+]);
+
+export const SCENARIOS = Object.freeze([
+  {
+    id: 'war', emoji: '⚔️', title: '세계대전',
+    desc: '모든 왕국이 서로 전쟁을 선포하고 군사들이 칼과 화살로 맞붙습니다.'
   },
-  medium: {
-    key: 'medium', label: '중',
-    textureSize: 1024, cloudSize: 512, cloudCount: 1,
-    maxPixelRatio: 1.5, minPixelRatio: 0.75, startPixelRatio: 1.5,
-    particleScale: 0.65, starCount: 1600, maxMarkers: 60,
-    shadows: false, postfx: true, antialias: true,
-    bloomStrength: 0.32, shadowMapSize: 512
+  {
+    id: 'zombie', emoji: '🧟', title: '좀비 아포칼립스',
+    desc: '왕국 변두리에 좀비 35마리가 출몰 — 물린 주민이 좀비로 감염됩니다.'
   },
-  low: {
-    key: 'low', label: '저',
-    textureSize: 1024, cloudSize: 512, cloudCount: 1,
-    maxPixelRatio: 1.0, minPixelRatio: 0.65, startPixelRatio: 1.0,
-    particleScale: 0.35, starCount: 900, maxMarkers: 40,
-    shadows: false, postfx: false, antialias: false,
-    bloomStrength: 0.3, shadowMapSize: 256
+  {
+    id: 'dragon', emoji: '🐉', title: '드래곤 레이드',
+    desc: '하늘에서 드래곤 3마리가 내려와 마을과 군대를 불태웁니다.'
+  },
+  {
+    id: 'reconcile', emoji: '🕊️', title: '원수 → 화해',
+    desc: '두 왕국을 원수 관계로 만든 뒤 평화 협정 브러시로 화해시켜 보세요.'
+  },
+  {
+    id: 'life', emoji: '🎭', title: '직접 조종 인생극장',
+    desc: '한 주민의 몸에 빙의해 직접 걸어 다니며 일하고, 싸우고, 가정을 꾸립니다.'
   }
-};
+]);
 
-/* 적응형 화질 목표 (30~60 FPS) */
-export const ADAPTIVE = {
-  targetFrameMs: 16.7,   // 60 FPS 목표
-  floorFrameMs: 24.0,    // 42 FPS 미만이면 화질 하향 후보
-  upFrameMs: 13.0,       // 77 FPS 이상이면 화질 상향 후보
-  emaAlpha: 0.08,
-  downCooldownSec: 1.6,
-  upCooldownSec: 4.0,
-  minPixelRatio: 0.65,
-  maxPixelRatio: 2.0
-};
+export const COMMAND_CHEATSHEET = Object.freeze([
+  { group: '💥 재난', items: ['서울에 운석', '좀비 50', '드래곤 3마리', '핵폭탄', '토네이도', '번개 5', '지진', '산불', '역병', '폭죽', '축복 비'] },
+  { group: '🌍 날씨·시간', items: ['비 내려', '눈 내려', '시간 멈춰', '다시 시작', '3배속', '8배속'] },
+  { group: '🧬 생명·권능', items: ['사람 10명', '양 10', '늑대 5', '살인범 등장', '영웅 등장', '성직자 3', '학자 3', '모두 축복', '모두 저주', '부자 만들어', '모두 불멸', '결혼시켜', '아이 낳아'] },
+  { group: '👑 문명·외교', items: ['세계대전', '평화', '전쟁', '동맹', '혁명', '시대 업', '인구 2배'] },
+  { group: '🗺️ 세계', items: ['초기화', '새 맵 군도', '새 맵 대륙', '새 맵 화산', '새 맵 설원'] }
+]);
 
-/* ── LOD (거리 기반) ─────────────────────────────────────────
- * 카메라 → 지구 표면/오브젝트 거리(지구 반지름 = 1 단위).
- */
-export const LOD = {
-  globe: { high: 1.75, medium: 3.2 },       // <= high: 고, <= medium: 중, 그 외: 저
-  object: { high: 0.55, medium: 1.55 },     // 카메라→도시 표면 지점 거리
-  marker: { hiddenDot: -0.02, dimDot: 0.12 }, // 후면 컬링(법선·시선 내적)
-  humanMarkerLimit: 12,
-  /* 지구 표면 확대 LOD (카메라 → 지구 중심 거리): 2.6 → 1.9 → 1.45 */
-  surface: { terrain: 2.6, city: 1.9, people: 1.45 }
-};
-
-/* ── v2.0.0: 대재난 VFX · 표면 LOD 한도 ───────────────────── */
-export const VFX_LIMITS = {
-  maxActive: 24,
-  maxRouteLights: 48,
-  maxPeopleInstances: 240,
-  warArcSegments: 28,
-  warArcAltitude: 0.14
-};
-
-/* ── 날씨 ───────────────────────────────────────────────────── */
-export const WEATHER_TYPES = {
-  clear:   { key: 'clear',   label: '맑음', icon: '☀️', tempDelta: 0,  cloudDensity: 0.12, cloudTint: '#ffffff', particle: 'none',    cropMod: 0.05,  healthMod: 0.0,  tint: '#ffd27a' },
-  rain:    { key: 'rain',    label: '비',   icon: '🌧️', tempDelta: -2, cloudDensity: 0.62, cloudTint: '#9fb4c8', particle: 'rain',    cropMod: 0.15,  healthMod: -0.02, tint: '#7fb0ff' },
-  snow:    { key: 'snow',    label: '눈',   icon: '❄️', tempDelta: -10, cloudDensity: 0.68, cloudTint: '#d9e8ff', particle: 'snow',    cropMod: -0.2,  healthMod: -0.04, tint: '#cfe4ff' },
-  storm:   { key: 'storm',   label: '폭풍', icon: '⛈️', tempDelta: -4, cloudDensity: 0.88, cloudTint: '#5c6672', particle: 'storm',   cropMod: -0.25, healthMod: -0.08, tint: '#8a7dff' },
-  typhoon: { key: 'typhoon', label: '태풍', icon: '🌀', tempDelta: -1, cloudDensity: 1.0,  cloudTint: '#3d4654', particle: 'typhoon', cropMod: -0.45, healthMod: -0.15, tint: '#66d9ff' },
-  drought: { key: 'drought', label: '가뭄', icon: '🔥', tempDelta: 8,  cloudDensity: 0.04, cloudTint: '#e8c89c', particle: 'none',    cropMod: -0.5,  healthMod: -0.06, tint: '#ff9b54' }
-};
-export const WEATHER_KEYS = ['clear', 'rain', 'snow', 'storm', 'typhoon', 'drought'];
-
-/* ── 계절 ───────────────────────────────────────────────────── */
-export const SEASONS = {
-  auto:   { key: 'auto',   label: '자동(계절 순환)' },
-  spring: { key: 'spring', label: '봄' },
-  summer: { key: 'summer', label: '여름' },
-  autumn: { key: 'autumn', label: '가을' },
-  winter: { key: 'winter', label: '겨울' }
-};
-export const SEASON_KEYS = ['spring', 'summer', 'autumn', 'winter'];
-/* 계절 강제 시 월별 자연 계절 대신 적용할 기온 보정 */
-export const SEASON_TEMP_OFFSET = { spring: 2, summer: 13, autumn: -1, winter: -14 };
-
-/* ── 정부 형태 ──────────────────────────────────────────────── */
-export const GOVERNMENTS = {
-  democracy:     { key: 'democracy',     label: '민주주의', icon: '🗳️' },
-  republic:      { key: 'republic',      label: '공화정',   icon: '🏛️' },
-  monarchy:      { key: 'monarchy',      label: '왕정',     icon: '👑' },
-  dictatorship:  { key: 'dictatorship',  label: '독재',     icon: '⚔️' },
-  theocracy:     { key: 'theocracy',     label: '신정',     icon: '⛩️' },
-  council:       { key: 'council',       label: '평의회(창작)', icon: '🛡️' }
-};
-export const GOVERNMENT_KEYS = Object.keys(GOVERNMENTS);
-
-/* ── 과학 기술 12분야 / 시대 ───────────────────────────────── */
-export const SCIENCE_FIELDS = [
-  { id: 'agriculture',  label: '농업',     icon: '🌾' },
-  { id: 'construction', label: '건축',     icon: '🏗️' },
-  { id: 'medicine',     label: '의학',     icon: '⚕️' },
-  { id: 'mathematics',  label: '수학',     icon: '📐' },
-  { id: 'physics',      label: '물리학',   icon: '⚛️' },
-  { id: 'chemistry',    label: '화학',     icon: '🧪' },
-  { id: 'engineering',  label: '공학',     icon: '⚙️' },
-  { id: 'transport',    label: '교통',     icon: '🚂' },
-  { id: 'communication',label: '통신',     icon: '📡' },
-  { id: 'computer',     label: '컴퓨터',   icon: '💻' },
-  { id: 'ai',           label: '인공지능', icon: '🤖' },
-  { id: 'space',        label: '우주과학', icon: '🚀' }
-];
-
-export const ERAS = [
-  { key: 'ancient',       label: '고대',     min: 0 },
-  { key: 'medieval',      label: '중세',     min: 15 },
-  { key: 'modern',        label: '근대',     min: 30 },
-  { key: 'contemporary',  label: '현대',     min: 50 },
-  { key: 'information',   label: '정보시대', min: 70 },
-  { key: 'space',         label: '우주시대', min: 85 }
-];
-export const ERA_LABELS = Object.fromEntries(ERAS.map((e) => [e.key, e.label]));
-
-/* ── 역사 기록 유형 ────────────────────────────────────────── */
-export const HISTORY_TYPES = {
-  creation:     { label: '창조',       icon: '✨', color: '#f2c76a' },
-  city:         { label: '도시',       icon: '🏙️', color: '#7fd1ff' },
-  country:      { label: '국가',       icon: '🏳️', color: '#b8a4ff' },
-  human:        { label: '인물',       icon: '👤', color: '#9be7a5' },
-  religion:     { label: '종교',       icon: '🕊️', color: '#e6d5ff' },
-  science:      { label: '과학',       icon: '🔬', color: '#6ee7f2' },
-  war:          { label: '전쟁',       icon: '⚔️', color: '#ff7d7d' },
-  diplomacy:    { label: '외교',       icon: '🤝', color: '#8fd0b0' },
-  revolution:   { label: '혁명',       icon: '🔥', color: '#ffa94d' },
-  disaster:     { label: '재난',       icon: '🌪️', color: '#ff9f68' },
-  intervention: { label: '신의 개입',  icon: '👁️', color: '#ffd76a' },
-  milestone:    { label: '이정표',     icon: '🏆', color: '#f5e08c' }
-};
-export const HISTORY_TYPE_KEYS = Object.keys(HISTORY_TYPES);
-
-/* ── 한도 ───────────────────────────────────────────────────── */
-export const LIMITS = {
-  maxHistory: 900,
-  maxSnapshots: 6,
-  maxNotableHumans: 160,
-  maxNotableHardCap: 400,
-  maxFeatures: 240,
-  maxHumansInCity: 26,
-  maxBuildingsPerCity: 24,
-  maxNotableBirthsPerYear: 6,
-  maxCatchupDays: 370,
-  maxInterpretations: 40
-};
-
-/* ── 데이터 출처 표기 (실제 vs 가상) ───────────────────────── */
-export const DATA_NOTICES = {
-  real: '실제 기준: 도시·국가 이름, 국기, 위경도, 대륙 윤곽, 초기 인구·정부 형태·기후(연평균 기온 참고값)는 2025~2026년 공개 자료를 단순화해 옮긴 참고값입니다. 3D 지구의 대륙 윤곽도 실제 위경도 좌표를 간이화한 것입니다.',
-  sim: '절차 생성/가상: 3D 지형·바다·구름·별·야간 조명 텍스처, 경제(GDP·재정·물가 등), 군사력, 기술 수준, 종교·외교 관계, 주요 인물과 집단 인구 변화, 역사 이벤트는 게임 엔진이 실시간으로 계산·생성한 시뮬레이션 데이터입니다.',
-  human: '주요 인물(개별 시뮬레이션)은 가상의 인물이며, 일반 인구는 도시·국가 단위 집단 수치로 계산됩니다.',
-  note: '초기 국가 수치는 실제 통계를 참고한 [시뮬레이션 초기값]이며 시간이 지나면 엔진 계산으로 변동합니다.'
-};
-
-/* ── 인간 시뮬레이션 목록 ─────────────────────────────────── */
-export const JOBS = [
-  '농부', '상인', '장인', '학자', '의사', '교사', '군인', '정치인', '성직자', '예술가',
-  '기술자', '노동자', '어부', '탐험가', '요리사', '음악가', '작가', '과학자', '건축가', '치료사'
-];
-
-export const PERSONALITY_TRAITS = [
-  '개방성', '성실성', '외향성', '친화성', '신경성', '야망', '자비심', '호기심'
-];
-
-export const LIFE_GOALS = [
-  '위대한 지도자가 되기', '부자가 되기', '진리를 탐구하기', '가족을 지키기',
-  '명성을 얻기', '평화를 이루기', '예술혼을 불태우기', '신앙을 전파하기',
-  '혁명을 일으키기', '세계를 탐험하기', '제자를 기르기', '역사에 이름을 남기기'
-];
-
-export const TALENTS = [
-  '건축', '농업', '전투', '설득', '학문', '의술', '예술', '상업', '외교', '기도', '발명', '항해'
-];
-
-export const BELIEFS = [
-  '신을 깊이 믿는다', '신을 의심한다', '운명을 믿는다', '과학을 믿는다', '자유의지를 믿는다',
-  '권력을 믿는다', '평화를 믿는다', '전통을 지킨다', '신을 두려워한다', '신과 대등해지려 한다'
-];
-
-export const MEMORY_TEMPLATES = [
-  '어린 시절 고향에서 평화로운 날들을 보냈다',
-  '가족과 함께 계절 축제를 즐겼다',
-  '힘든 가뭄을 견디며 삶의 지혜를 얻었다',
-  '스승에게 학문을 배웠다',
-  '첫사랑과 이별했다',
-  '전쟁의 참혹함을 보았다',
-  '여행 중 낯선 도시를 발견했다',
-  '신의 권능을 직접 목격했다'
-];
-
-/* ── UI/기능 표기 ─────────────────────────────────────────── */
-export const SPEED_HINT = '1x = 실제 1초에 게임 1시간 · 100x = 1년 약 88초';
-export const WEBGPU_NOTE = 'Three.js r169 WebGL2 빌드에는 WebGPURenderer가 포함되어 있지 않아 렌더링은 WebGL2로 수행합니다.';
+export const KEYBOARD_HELP = Object.freeze([
+  ['Space', '일시정지 / 재개'],
+  ['1 · 3 · 8', '배속 1x / 3x / 8x (0 = 정지)'],
+  ['Enter', '신의 말씀 입력창 포커스'],
+  ['H 또는 ?', '플레이 가이드 열기 / 닫기'],
+  ['W A S D', '카메라 이동 (빙의 중에는 캐릭터 이동)'],
+  ['F', '빙의 중 총/공격'],
+  ['Esc', '모달 닫기 · 빙의 종료'],
+  ['Q', '👆 선택/이동 도구로 전환']
+]);

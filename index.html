@@ -7,193 +7,105 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="GOD" />
-  <meta name="theme-color" content="#05070d" />
-  <meta name="description" content="GOD: THE LAST AUTHORITY v2.0.0 — 3D 신 시뮬레이션 게임 (PHASE 1~7 통합). 지구·인간·문명·신의 절대 권능·신의 말씀 자연어 명령·인간 시점 3D·대재난 VFX·IndexedDB 저장." />
-  <title>GOD: THE LAST AUTHORITY — v2.0.0</title>
+  <meta name="theme-color" content="#0b1f33" />
+  <meta name="description" content="GOD: THE LAST AUTHORITY v3.0.0 — WorldBox Plus Edition. 60FPS HTML5 Canvas 2D 탑다운 샌드박스: 자율 문명 AI·전쟁·좀비 감염·드래곤 레이드·재난 VFX·주민 인스펙터·직접 조종(빙의)·신의 말씀 자연어 명령·IndexedDB 자동 저장·PWA." />
+  <title>GOD: THE LAST AUTHORITY — v3.0.0 WorldBox Plus</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" href="./icons/icon-192.png" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
-<body class="left-collapsed right-collapsed">
+<body>
 <div id="app">
-  <!-- 3D 캔버스 (지구 / 인간 시점 공용) -->
-  <canvas id="globe-canvas"></canvas>
-  <div id="vignette-overlay" aria-hidden="true"></div>
-  <div id="lightning-overlay" aria-hidden="true"></div>
+  <canvas id="game-canvas" aria-label="월드맵"></canvas>
+  <div id="vignette" aria-hidden="true"></div>
 
-  <!-- ── 로딩 화면 ── -->
-  <section id="loading-screen" class="screen">
-    <div class="loading-glyph">☉</div>
-    <h1 class="loading-title">GOD<span>:</span> THE LAST AUTHORITY</h1>
-    <p class="loading-sub">PHASE 1–7 통합 · v2.0.0 대업그레이드</p>
-    <div class="loading-bar"><div id="loading-fill"></div></div>
-    <p id="loading-text">세계를 준비하는 중...</p>
-  </section>
-
-  <!-- ── 치명 오류 화면 ── -->
-  <section id="fatal-screen" class="screen hidden">
-    <div class="loading-glyph">⚠</div>
-    <h2>3D 지구를 시작할 수 없습니다</h2>
-    <p id="fatal-text"></p>
-    <p class="fatal-hint">iPadOS 15 이상의 Safari(WebGL2 지원)에서 열어 주세요.</p>
-  </section>
-
-  <!-- ── 슬림 1줄 상단 HUD ── -->
-  <header id="topbar" class="bar slim">
-    <button id="btn-left-toggle" class="icon-btn" data-action="toggle-left" aria-label="좌측 패널 열기/접기">◧</button>
-    <div class="brand-mini">GOD<span>:</span> THE LAST AUTHORITY</div>
-    <div class="hud-line">
-      <span id="clock-date">2026년 01월 01일</span>
-      <span id="clock-time">00:00:00</span>
-      <span id="clock-speed-badge" class="mini-badge">1x</span>
-      <span class="hud-sep"></span>
-      <span class="hud-stat">👥 <b id="stat-pop">0</b></span>
-      <span class="hud-stat">🏳 <b id="stat-countries">0</b></span>
-      <span id="badge-fps" class="hud-stat">-- FPS</span>
+  <!-- ── 초슬림 상단 HUD ── -->
+  <header id="topbar" class="glass">
+    <div class="brand">
+      <span class="brand-crown" aria-hidden="true">👑</span>
+      <span class="brand-name">GOD <em>v3.0</em></span>
     </div>
-    <div class="top-right">
-      <button id="btn-sound" class="icon-btn" data-action="toggle-sound" aria-label="효과음 켜기/끄기">🔊</button>
-      <button id="btn-guide" class="icon-btn" data-action="open-guide" aria-label="플레이 가이드 열기">?</button>
-      <button id="btn-right-toggle" class="icon-btn" data-action="toggle-right" aria-label="우측 패널 열기/접기">◨</button>
+    <div class="hud-badges" aria-live="polite">
+      <span class="badge" id="badge-year">📅 1년차</span>
+      <span class="badge" id="badge-pop">👥 0</span>
+      <span class="badge" id="badge-kingdoms">👑 0</span>
+      <span class="badge fps" id="badge-fps">60 FPS</span>
+    </div>
+    <div class="top-controls">
+      <div class="speed-group" role="group" aria-label="시간 속도">
+        <button class="icon-btn speed-btn" data-action="speed-0" data-speed="0" title="일시정지 (Space)" aria-label="일시정지">⏸</button>
+        <button class="icon-btn speed-btn active" data-action="speed-1" data-speed="1" title="1배속 (1)" aria-label="1배속">1x</button>
+        <button class="icon-btn speed-btn" data-action="speed-3" data-speed="3" title="3배속 (3)" aria-label="3배속">3x</button>
+        <button class="icon-btn speed-btn" data-action="speed-8" data-speed="8" title="8배속 (8)" aria-label="8배속">8x</button>
+      </div>
+      <button class="icon-btn" id="btn-sound" data-action="toggle-sound" title="효과음 켜기/끄기" aria-label="효과음">🔊</button>
+      <button class="icon-btn" data-action="save-world" title="저장 (IndexedDB)" aria-label="저장">💾</button>
+      <button class="icon-btn" data-action="open-chronicle" title="연대기" aria-label="연대기">📜</button>
+      <button class="icon-btn" data-action="open-map" title="새 맵" aria-label="새 맵">🗺️</button>
+      <button class="icon-btn" data-action="open-guide" title="플레이 가이드 (?)" aria-label="가이드">?</button>
     </div>
   </header>
 
   <!-- ── 속보 배너 ── -->
   <button id="breaking-news" class="breaking-news hidden" data-action="bn-open"></button>
 
-  <!-- ── 좌측 패널 (기본 접힘) ── -->
-  <aside id="left-panel" class="panel panel-left">
-    <div class="panel-tabs" id="left-tabs">
-      <button class="tab-btn active" data-action="left-tab" data-tab="summary">세계 요약</button>
-      <button class="tab-btn" data-action="left-tab" data-tab="countries">국가</button>
-      <button class="tab-btn" data-action="left-tab" data-tab="cities">도시</button>
-      <button class="tab-btn" data-action="left-tab" data-tab="humans">인간</button>
-      <button class="tab-btn" data-action="left-tab" data-tab="history">역사 기록</button>
-    </div>
-    <div class="panel-body" id="left-body">
-      <div id="left-summary" class="tab-pane active" data-pane="summary"></div>
-      <div id="left-countries" class="tab-pane" data-pane="countries"></div>
-      <div id="left-cities" class="tab-pane" data-pane="cities"></div>
-      <div id="left-humans" class="tab-pane" data-pane="humans">
-        <div class="search-row">
-          <input id="human-search" type="search" placeholder="이름·직업·도시 검색" autocomplete="off" />
-          <select id="human-filter">
-            <option value="alive">생존</option>
-            <option value="all">전체</option>
-            <option value="leaders">지도자</option>
-            <option value="dead">사망</option>
-          </select>
+  <!-- ── 선택/이동 도구 ── -->
+  <button id="select-tool" class="select-tool glass active" data-action="select-tool">👆 선택 · 이동</button>
+
+  <!-- ── 주민/왕국 미니 카드 ── -->
+  <aside id="inspector" class="inspector glass hidden" aria-live="polite"></aside>
+
+  <!-- ── 직접 조종(빙의) UI ── -->
+  <section id="possession-ui" class="hidden" aria-label="직접 조종">
+    <div id="joystick" class="joystick" aria-label="가상 조이스틱"><div id="joystick-knob" class="joystick-knob"></div></div>
+    <div id="poss-hint" class="poss-hint">🎮 직접 조종 중 — 조이스틱/WASD 이동 · F 총/공격 · ✝로 신의 시점 복귀</div>
+    <div id="poss-action-bar" class="poss-action-bar"></div>
+  </section>
+
+  <!-- ── 신의 말씀 대화 버블 ── -->
+  <div id="chat-log" class="chat-log hidden" aria-live="polite"></div>
+
+  <!-- ── 하단: 브러시 독 + 명령 입력바 ── -->
+  <footer id="bottom-area">
+    <section id="dock" class="dock glass" aria-label="브러시 독">
+      <div class="dock-head">
+        <nav class="cat-tabs" id="cat-tabs" aria-label="브러시 카테고리"></nav>
+        <div class="dock-right">
+          <span id="brush-hint" class="brush-hint"></span>
+          <div class="size-group" role="group" aria-label="브러시 크기">
+            <button class="size-btn" data-action="size-btn" data-size="S" title="브러시 작게">S</button>
+            <button class="size-btn active" data-action="size-btn" data-size="M" title="브러시 보통">M</button>
+            <button class="size-btn" data-action="size-btn" data-size="L" title="브러시 크게">L</button>
+          </div>
         </div>
-        <div id="human-list" class="list"></div>
       </div>
-      <div id="left-history" class="tab-pane" data-pane="history">
-        <div id="history-filters" class="chip-row wrap"></div>
-        <div id="history-list" class="list"></div>
-      </div>
-    </div>
-  </aside>
-
-  <!-- ── 우측 패널 (기본 접힘 · 신의 권능 탭이 기본) ── -->
-  <aside id="right-panel" class="panel panel-right">
-    <div class="panel-tabs" id="right-tabs">
-      <button class="tab-btn" data-action="right-tab" data-tab="selection">선택 정보</button>
-      <button class="tab-btn" data-action="right-tab" data-tab="human">인간 정보</button>
-      <button class="tab-btn" data-action="right-tab" data-tab="country">국가 정보</button>
-      <button class="tab-btn active" data-action="right-tab" data-tab="powers">신의 권능</button>
-      <button class="tab-btn" data-action="right-tab" data-tab="settings">설정</button>
-    </div>
-    <!-- 💬 신의 말씀 — 신의 권능 탭 상단 상시 입력창 -->
-    <div id="powers-command-dock">
-      <div class="cmd-dock-row">
-        <span class="cmd-icon">💬</span>
-        <input id="rp-command-input" type="text" placeholder="신의 말씀 — 예: 서울에 비 내려" maxlength="140" autocomplete="off" />
-        <button id="rp-command-send" class="cmd-send-btn" data-action="submit-command" data-source="rp">전송</button>
-      </div>
-      <div id="rp-command-chips" class="chip-row wrap"></div>
-    </div>
-    <div class="panel-body" id="right-body">
-      <div id="right-selection" class="tab-pane" data-pane="selection"></div>
-      <div id="right-human" class="tab-pane" data-pane="human"></div>
-      <div id="right-country" class="tab-pane" data-pane="country"></div>
-      <div id="right-powers" class="tab-pane active" data-pane="powers"></div>
-      <div id="right-settings" class="tab-pane" data-pane="settings"></div>
-    </div>
-  </aside>
-
-  <!-- ── ⚡ 신의 말씀 — 플로팅 입력바 + 히스토리 ── -->
-  <div id="command-bar" class="command-bar">
-    <div id="command-log" class="command-log hidden"></div>
-    <div id="command-chips" class="chip-row wrap"></div>
-    <div class="command-input-row">
-      <span class="cmd-icon">⚡</span>
-      <input id="command-input" type="text" placeholder="신의 말씀을 적어 주세요… (예: 서울에 운석 떨어뜨려)" maxlength="140" autocomplete="off" />
-      <button id="command-send" class="cmd-send-btn" data-action="submit-command" data-source="main">전송</button>
-      <button id="command-log-toggle" class="cmd-log-btn" data-action="toggle-command-log" aria-label="명령 기록 보기">📜</button>
-    </div>
-  </div>
-
-  <!-- ── 간결한 단일 하단 컨트롤 바 ── -->
-  <footer id="bottombar" class="bar dock">
-    <div class="speed-group" id="speed-buttons">
-      <button class="speed-btn" data-action="set-speed" data-speed="0" aria-label="시간 정지">⏸</button>
-      <button class="speed-btn" data-action="set-speed" data-speed="1">1x</button>
-      <button class="speed-btn" data-action="set-speed" data-speed="10">10x</button>
-      <button class="speed-btn" data-action="set-speed" data-speed="100">100x</button>
-    </div>
-    <button id="btn-human-view" class="dock-btn" data-action="enter-human-view">🚶 인간 시점</button>
-    <button id="btn-god-speak" class="dock-btn accent" data-action="toggle-command-bar">⚡ 신의 말씀</button>
-    <button id="btn-reset-view" class="dock-btn" data-action="reset-view">🎯 시점 복귀</button>
-    <span id="lod-indicator" class="lod-mini"></span>
+      <div class="brush-row" id="brush-row" aria-label="브러시 목록"></div>
+    </section>
+    <form id="chat-bar" class="chat-bar glass" autocomplete="off">
+      <span class="chat-ico" aria-hidden="true">💬</span>
+      <input id="chat-input" type="text" placeholder='신의 말씀 — "좀비 50", "서울에 운석", "세계대전", "평화"…' enterkeyhint="send" aria-label="신의 말씀 입력" />
+      <button id="chat-send" type="button" class="send-btn" data-action="chat-send" aria-label="명령 실행">➤</button>
+    </form>
   </footer>
 
   <!-- ── 토스트 ── -->
-  <div id="toast-container" aria-live="polite"></div>
+  <div id="toast" class="toast hidden" role="status"></div>
 
-  <!-- ── 인간 시점 HUD (PHASE 5) ── -->
-  <div id="human-view-hud">
-    <div id="hv-top">
-      <div id="hv-info-card"></div>
-      <button id="hv-exit" class="chip-btn danger" data-action="exit-human-view">✝ 신의 시점으로</button>
-    </div>
-    <div id="hv-dialog" class="hidden">
-      <div id="hv-dialog-name"></div>
-      <div id="hv-dialog-text"></div>
-      <button class="btn-small" data-action="close-dialog">닫기</button>
-    </div>
-    <div id="hv-prompt"></div>
-    <div id="hv-joystick" aria-label="이동 조이스틱"><div id="hv-joystick-knob"></div></div>
-    <div id="hv-action-bar"></div>
-    <div id="hv-actions">
-      <button class="hv-btn" data-action="hv-jump">점프</button>
-      <button class="hv-btn primary" data-action="hv-interact">상호작용</button>
-      <button class="hv-btn" data-action="hv-view">시점 전환</button>
-    </div>
-  </div>
+  <!-- ── 모달 ── -->
+  <div id="modal-backdrop" class="modal-backdrop hidden" data-action="close-modal"></div>
+  <section id="guide-modal" class="modal glass hidden" role="dialog" aria-label="플레이 가이드"></section>
+  <section id="chronicle-modal" class="modal glass hidden" role="dialog" aria-label="연대기"></section>
+  <section id="map-modal" class="modal glass hidden" role="dialog" aria-label="새 맵"></section>
 
-  <!-- ── 📖 플레이 가이드 모달 ── -->
-  <div id="guide-backdrop" class="hidden">
-    <div id="guide-modal" role="dialog" aria-modal="true" aria-label="플레이 가이드">
-      <div class="guide-head">
-        <h3>📖 플레이 가이드</h3>
-        <button id="guide-close" class="icon-btn" data-action="close-guide" aria-label="가이드 닫기">✕</button>
-      </div>
-      <div class="panel-tabs" id="guide-tabs"></div>
-      <div class="guide-body" id="guide-modal-body"></div>
+  <!-- ── 치명 오류 화면 ── -->
+  <section id="fatal-screen" class="screen hidden">
+    <div class="fatal-card">
+      <h2>⚠️ 세계를 시작할 수 없습니다</h2>
+      <p id="fatal-text"></p>
+      <p class="fatal-hint">최신 브라우저(iPadOS 15+ Safari, Chrome, Edge)에서 열어 주세요.</p>
     </div>
-  </div>
-
-  <!-- ── 확인 모달 ── -->
-  <div id="modal-backdrop" class="hidden">
-    <div id="modal" role="dialog" aria-modal="true">
-      <h3 id="modal-title"></h3>
-      <p id="modal-text"></p>
-      <div class="modal-actions">
-        <button id="modal-cancel" class="btn-ghost" data-action="modal-cancel">취소</button>
-        <button id="modal-confirm" class="btn-primary" data-action="modal-confirm">확인</button>
-      </div>
-    </div>
-  </div>
+  </section>
 </div>
 <script type="module" src="./js/main.js"></script>
 </body>

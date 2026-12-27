@@ -1,9 +1,9 @@
 {
   "name": "god-the-last-authority",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "private": true,
   "type": "module",
-  "description": "GOD: THE LAST AUTHORITY v2.0.0 — 3D 신 시뮬레이션 게임 (PHASE 1~7 통합). Three.js r169 로컬 벤더 + 순수 ES Module. 지구·인간·문명·신의 권능 100·인생 사건 240·신의 말씀 자연어 명령·인생 시점 3D(셀 셰이딩)·대재난 VFX·확대 LOD·IndexedDB 저장·PWA.",
+  "description": "GOD: THE LAST AUTHORITY v3.0.0 — WorldBox Plus Edition. 60FPS HTML5 Canvas 2D 탑다운 샌드박스: 자율 문명 AI·전쟁·좀비 감염·드래곤 레이드·재난 VFX·주민 인스펙터·직접 조종(빙의)·신의 말씀 자연어 명령·IndexedDB 자동 저장·PWA.",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
