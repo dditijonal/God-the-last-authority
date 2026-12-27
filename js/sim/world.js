@@ -21,6 +21,9 @@ import {
 } from './kingdoms.js';
 import { updateHazards, updateEffects, updateProjectiles } from './disasters.js';
 import { stepPlayer } from './playerMode.js';
+import { stepDivine, ensureLaws, randomNaturalDisaster } from './divine.js';
+import { DEFAULT_LAWS, LAWS } from '../config/constants.js';
+import { autoLifeEventTick } from '../compat/run.js';
 
 function allocArrays(world) {
   const n = world.width * world.height;
@@ -50,14 +53,17 @@ export function createWorld(opts = {}) {
     weather: { type: 'clear', remaining: 0 },
     nextId: 1,
     kingdoms: [], creatures: [], buildings: [], projectiles: [], effects: [], cracks: [],
+    boats: [], graveyard: [],
+    laws: { ...DEFAULT_LAWS },
     history: [], breaking: null, sfxQueue: [], shake: 0,
-    player: { active: false, creatureId: 0, moveX: 0, moveY: 0, attackCooldown: 0 },
+    player: { active: false, creatureId: 0, moveX: 0, moveY: 0, attackCooldown: 0, weapon: 'gun' },
     dirtyTiles: new Set(), dirtyTerritory: new Set(), terrainEpoch: 0,
     stats: { year: 1, pop: 0, humans: 0, zombies: 0, dragons: 0, sheep: 0, wolves: 0, murderers: 0, heroes: 0, kingdoms: 0, buildings: 0, fires: 0, plagueTiles: 0, warCount: 0 },
     _byId: new Map(), _buildingById: new Map(), _kingdomById: new Map(), _grid: null,
     _familyTimer: 0, _diploTimer: 0, _hazardTimer: 0, _weatherTick: 0, _acidTick: 0, _statsTick: 0
   };
   allocArrays(world);
+  world._lifeEventTick = autoLifeEventTick;
   regenerateWorld(world, opts.preset || 'archipelago', world.seed, opts);
   return world;
 }
@@ -171,6 +177,9 @@ export function regenerateWorld(world, preset = 'archipelago', seed, opts = {}) 
   world.projectiles = [];
   world.effects = [];
   world.cracks = [];
+  world.boats = [];
+  world.graveyard = [];
+  if (!world.laws) world.laws = { ...DEFAULT_LAWS };
   world.history = [];
   world.breaking = null;
   world.sfxQueue = [];
@@ -237,12 +246,15 @@ export function stepWorld(world, dt) {
   world.dayPhase = (world.dayPhase + dt / VISUAL_DAY_SECONDS) % 1;
   if (world.shake > 0) world.shake = Math.max(0, world.shake - dt * 14);
 
+  ensureLaws(world);
   stepPlayer(world, dt);
   updateHazards(world, dt);
   updateEffects(world, dt);
   updateProjectiles(world, dt);
   stepKingdoms(world, dt);
   stepCreatures(world, dt);
+  stepDivine(world, dt);
+  // 법칙: 초고속 성장이면 하루가 더 빨리? — 대신 출산·건설·연구가 2배 (creatures/kingdoms 내부 처리)
   updateStats(world);
 }
 
@@ -268,10 +280,13 @@ export function updateStats(world) {
     year: world.year,
     pop: 0, humans: 0, zombies: 0, dragons: 0, sheep: 0, wolves: 0,
     murderers: 0, heroes: 0, kings: 0, soldiers: 0,
+    skeletons: 0, demons: 0, golems: 0, angels: 0, krakens: 0, ufos: 0, monsters: 0,
+    elves: 0, orcs: 0, dwarves: 0, boats: (world.boats || []).length,
     kingdoms: world.kingdoms.length,
     buildings: world.buildings.length,
     fires: prev.fires || 0,
     plagueTiles: prev.plagueTiles || 0,
+    lifeEvents: prev.lifeEvents || 0,
     warCount: 0,
     weather: world.weather ? world.weather.type : 'clear'
   };
@@ -284,11 +299,22 @@ export function updateStats(world) {
       if (c.role === 'hero') s.heroes++;
       if (c.role === 'king') s.kings++;
       if (c.role === 'soldier') s.soldiers++;
+      if (c.species === 'elf') s.elves++;
+      else if (c.species === 'orc') s.orcs++;
+      else if (c.species === 'dwarf') s.dwarves++;
     } else if (c.kind === 'zombie') s.zombies++;
     else if (c.kind === 'dragon') s.dragons++;
     else if (c.kind === 'sheep') s.sheep++;
     else if (c.kind === 'wolf') s.wolves++;
+    else if (c.kind === 'skeleton') s.skeletons++;
+    else if (c.kind === 'demon') s.demons++;
+    else if (c.kind === 'golem') s.golems++;
+    else if (c.kind === 'angel') s.angels++;
+    else if (c.kind === 'kraken') s.krakens++;
+    else if (c.kind === 'ufo') s.ufos++;
   }
+  s.monsters = s.zombies + s.dragons + s.skeletons + s.demons + s.golems + s.krakens + s.ufos + s.murderers;
+  s.boats = (world.boats || []).length;
   // 왕국 간 전쟁 수
   const ks = world.kingdoms;
   for (let i = 0; i < ks.length; i++) {

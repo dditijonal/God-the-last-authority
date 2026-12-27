@@ -420,6 +420,231 @@ export function earthquake(world, x, y, opts = {}) {
 }
 
 /* ─────────────────────────────────────────────
+   v3.1.0 광기 재난 — 블랙홀 · 차르 봄바 · 유성우 · 쓰나미 · 화산 · 금 비
+   ───────────────────────────────────────────── */
+export function spawnBlackhole(world, x, y, opts = {}) {
+  const e = addEffect(world, { type: 'blackhole', x, y, dur: opts.dur || 9, radius: opts.radius || 7.5, absorbed: 0 });
+  setShake(world, 2.4);
+  emitSfx(world, 'quake');
+  addHistory(world, { type: 'disaster', text: `🕳️ ${locationName(world, x, y)} 상공에 블랙홀이 열렸다!`, x, y, importance: 'major' });
+  return e;
+}
+
+function updateBlackhole(world, e, dt) {
+  const p = clamp(e.t / e.dur, 0, 1);
+  const R = e.radius * (1 - p * 0.35) + 1.2;
+  // 생물 흡입
+  for (const c of world.creatures.slice()) {
+    if (c.dead) continue;
+    const dx = e.x - c.x, dy = e.y - c.y;
+    const d = Math.hypot(dx, dy) || 0.001;
+    if (d < R) {
+      const pull = (1 - d / R) * 12 + 3;
+      const nx = c.x + (dx / d) * pull * dt, ny = c.y + (dy / d) * pull * dt;
+      c.x = clamp(nx, 0.5, world.width - 0.5); c.y = clamp(ny, 0.5, world.height - 0.5);
+      c.moving = true; c.animPhase += dt * 12;
+      c.facing = Math.atan2(dy, dx) + 1.57;
+      if (d < 0.9 + p * 0.6) {
+        if (c.kind !== 'kraken') { killCreature(world, c, 'blackhole', { absolute: true }); e.absorbed = (e.absorbed || 0) + 1; }
+      }
+    }
+  }
+  // 건물 흡수
+  for (const b of world.buildings.slice()) {
+    if (b.destroyed) continue;
+    const d = Math.hypot(b.x - e.x, b.y - e.y);
+    if (d < R * 0.75) destroyBuilding(world, b, { cause: 'blackhole', silent: true });
+  }
+  // 나무·지형 붕괴
+  if (chance(world, 0.5)) {
+    const a = nextRandom(world) * Math.PI * 2, rr = nextRandom(world) * R;
+    const tx = Math.floor(e.x + Math.cos(a) * rr), ty = Math.floor(e.y + Math.sin(a) * rr);
+    if (inBounds(world, tx, ty)) {
+      const i = ty * world.width + tx;
+      const t = world.tiles[i];
+      if (t === TILE.FOREST) { setTile(world, tx, ty, TILE.GRASS); world.scorch[i] = Math.max(world.scorch[i], 200); addEffect(world, { type: 'chips', x: tx + 0.5, y: ty + 0.5, dur: 0.4 }); }
+      else if ((t === TILE.GRASS || t === TILE.SAND) && p > 0.45 && chance(world, 0.35)) { setTile(world, tx, ty, TILE.DEEP); if (world.dirtyTiles) world.dirtyTiles.add(i); }
+    }
+  }
+  if (e.t >= e.dur) {
+    blastTerrain(world, e.x, e.y, 3.4, { lavaCore: 0, scorchOuter: true, transformWater: false });
+    forEachInRadius(world, e.x, e.y, 2.6, (px, py, i) => { if (world.tiles[i] !== TILE.DEEP) { setTile(world, px, py, TILE.DEEP); if (world.dirtyTiles) world.dirtyTiles.add(i); } });
+    addEffect(world, { type: 'ring', x: e.x, y: e.y, radius: 6, dur: 0.8, color: '#b48cff' });
+    addHistory(world, { type: 'disaster', text: `🕳️ 블랙홀이 ${e.absorbed || 0}생명을 삼키고 지형을 붕괴시킨 뒤 닫혔다`, x: e.x, y: e.y, importance: 'major' });
+  }
+}
+
+export function dropTsar(world, x, y, opts = {}) {
+  const radius = opts.radius || 24;
+  const e = addEffect(world, { type: 'tsar', x, y, dur: 6.5, radius, applied: false });
+  setShake(world, 5);
+  emitSfx(world, 'meteor');
+  return e;
+}
+
+function applyTsar(world, e) {
+  const x = e.x, y = e.y, R = e.radius;
+  blastTerrain(world, x, y, R, { lavaCore: 4.5, scorchOuter: true, transformForest: true, transformWater: true });
+  setShake(world, 22);
+  emitSfx(world, 'nuke');
+  let kills = 0;
+  for (const c of world.creatures.slice()) {
+    if (c.dead) continue;
+    const d = Math.hypot(c.x - x, c.y - y);
+    if (d <= R * 0.72) { if (c.immortal) { c.hp = 1; continue; } killCreature(world, c, 'tsar', { absolute: true }); kills++; }
+    else if (d <= R * 1.25) { if (c.immortal) continue; damageCreature(world, c, 90, { cause: 'tsar', burn: 2.5, absolute: true }); }
+  }
+  for (const b of world.buildings.slice()) {
+    const d = Math.hypot(b.x - x, b.y - y);
+    if (d <= R * 0.85) destroyBuilding(world, b, { cause: 'tsar' });
+    else if (d <= R * 1.3) damageBuilding(world, b, 160, { cause: 'tsar', burn: 3 });
+  }
+  addEffect(world, { type: 'ring', x, y, radius: R * 1.5, dur: 1.4, color: '#fff2b0' });
+  addEffect(world, { type: 'ring', x, y, radius: R * 1.05, dur: 1.0, color: '#ffb14a' });
+  addEffect(world, { type: 'ring', x, y, radius: R * 0.65, dur: 0.8, color: '#ffffff' });
+  addEffect(world, { type: 'flash', x, y, radius: R * 2.6, dur: 0.6, white: true });
+  addHistory(world, { type: 'nuke', text: `💥 차르 봄바 폭발!! ${locationName(world, x, y)}이(가) 통째로 사라졌다! (${kills}명 소멸)`, x, y, importance: 'major' });
+  return { kills };
+}
+
+export function meteorShower(world, x, y, opts = {}) {
+  const count = opts.count || (6 + Math.floor(nextRandom(world) * 5));
+  const e = addEffect(world, { type: 'shower', x, y, dur: 3.8, count, fired: 0, nextFire: 0 });
+  emitSfx(world, 'meteor');
+  addHistory(world, { type: 'disaster', text: `🌠 ${locationName(world, x, y)} 상공에서 유성우가 쏟아진다! (${count}개)`, x, y, importance: 'major' });
+  return e;
+}
+
+export function spawnTsunami(world, x, y, opts = {}) {
+  // 클릭 지점 주변 바다 방향에서 육지 쪽으로 파도가 민다
+  const water = [];
+  for (let dy = -6; dy <= 6; dy++) for (let dx = -6; dx <= 6; dx++) {
+    const nx = Math.floor(x) + dx, ny = Math.floor(y) + dy;
+    if (inBounds(world, nx, ny) && isWaterTile(tileAt(world, nx, ny))) water.push({ dx, dy });
+  }
+  let dirX = 1, dirY = 0;
+  if (water.length) {
+    let sx = 0, sy = 0;
+    for (const w2 of water) { sx += w2.dx; sy += w2.dy; }
+    // 바다에서 육지로 = 반대 방향
+    const len = Math.hypot(sx, sy) || 1;
+    dirX = -sx / len; dirY = -sy / len;
+    x = x + (-dirX) * 6; y = y + (-dirY) * 6;
+  } else { const land = findWalkableNear(world, x, y, 10); x = land.x; y = land.y; }
+  const e = addEffect(world, { type: 'tsunami', x, y, dirX, dirY, dur: opts.dur || 4.5, len: 18, width: 16, phase: 0 });
+  setShake(world, 3.5);
+  emitSfx(world, 'rain'); emitSfx(world, 'quake');
+  addHistory(world, { type: 'disaster', text: `🌊 거대한 쓰나미가 ${locationName(world, x, y)} 해안으로 밀려온다!`, x, y, importance: 'major' });
+  return e;
+}
+
+function updateTsunami(world, e, dt) {
+  const speed = 8.5;
+  e.x += e.dirX * speed * dt; e.y += e.dirY * speed * dt; e.phase += dt * 6;
+  // 파도 선과 수직 방향 벡터
+  const perpX = -e.dirY, perpY = e.dirX;
+  for (let k = -e.width / 2; k <= e.width / 2; k += 0.8) {
+    const bx = e.x + perpX * k, by = e.y + perpY * k;
+    for (let f = -1.2; f <= 1.2; f += 0.8) {
+      const px = bx + e.dirX * f, py = by + e.dirY * f;
+      const tx = Math.floor(px), ty = Math.floor(py);
+      if (!inBounds(world, tx, ty)) continue;
+      const i = ty * world.width + tx;
+      if (world.flames[i] > 0) { world.flames[i] = 0; if (world.dirtyTiles) world.dirtyTiles.add(i); }
+      if (world.plague[i] > 0) world.plague[i] = 0;
+      world.moisture[i] = Math.min(255, world.moisture[i] + 60);
+    }
+  }
+  // 피해: 파도 근처 생물·건물
+  for (const c of world.creatures.slice()) {
+    if (c.dead || c.kind === 'kraken') continue;
+    const rx = c.x - e.x, ry = c.y - e.y;
+    const along = rx * e.dirX + ry * e.dirY;
+    const side = Math.abs(rx * perpX + ry * perpY);
+    if (Math.abs(along) < 1.6 && side < e.width / 2) {
+      if (c.kind === 'dragon' || c.kind === 'angel' || c.kind === 'ufo') continue;
+      if (!c.immortal && !(world.laws && world.laws.allImmortal)) damageCreature(world, c, 34, { cause: 'tsunami' });
+      const push = 2.4 * dt * 6;
+      const nx = c.x + e.dirX * push, ny = c.y + e.dirY * push;
+      if (inBounds(world, Math.floor(nx), Math.floor(ny)) && isWalkableTile(tileAt(world, Math.floor(nx), Math.floor(ny)))) { c.x = nx; c.y = ny; }
+    }
+  }
+  for (const b of world.buildings.slice()) {
+    if (b.destroyed) continue;
+    const rx = b.x - e.x, ry = b.y - e.y;
+    const along = rx * e.dirX + ry * e.dirY;
+    const side = Math.abs(rx * perpX + ry * perpY);
+    if (Math.abs(along) < 2.2 && side < e.width / 2 + b.size * 0.5) damageBuilding(world, b, dt * 55, { cause: 'tsunami' });
+  }
+}
+
+export function eruptVolcano(world, x, y, opts = {}) {
+  const e = addEffect(world, { type: 'volcano', x, y, dur: opts.dur || 7, radius: 3.2 });
+  blastTerrain(world, x, y, 2.4, { lavaCore: 1.7, scorchOuter: true, transformForest: true });
+  forEachInRadius(world, x, y, 2.2, (px, py, i) => { if (world.tiles[i] !== TILE.LAVA && chance(world, 0.4)) setTile(world, px, py, TILE.MOUNTAIN); });
+  setShake(world, 6);
+  emitSfx(world, 'quake'); emitSfx(world, 'explosion');
+  let kills = 0;
+  for (const c of creaturesInRadius(world, x, y, 3.5)) {
+    if (c.dead) continue;
+    if (damageCreature(world, c, 60, { cause: 'volcano', burn: 2 })) kills++;
+  }
+  addHistory(world, { type: 'disaster', text: `🌋 화산 대폭발! ${locationName(world, x, y)}에 분화구가 열리고 용암이 흐른다!`, x, y, importance: 'major' });
+  return { effect: e, kills };
+}
+
+function updateVolcano(world, e, dt) {
+  // 용암류: 주변으로 흘러내림
+  e.flowTimer = (e.flowTimer || 0) - dt;
+  if (e.flowTimer <= 0) {
+    e.flowTimer = 0.22;
+    const src = [];
+    forEachInRadius(world, e.x, e.y, e.radius + e.t * 0.6, (px, py, i) => { if (world.tiles[i] === TILE.LAVA) src.push({ x: px, y: py }); });
+    if (src.length) {
+      for (let k = 0; k < 3; k++) {
+        const p = src[Math.floor(nextRandom(world) * src.length)];
+        const d = [[1, 0], [-1, 0], [0, 1], [0, -1]][Math.floor(nextRandom(world) * 4)];
+        const nx = p.x + d[0], ny = p.y + d[1];
+        if (!inBounds(world, nx, ny)) continue;
+        const ni = ny * world.width + nx;
+        const tt = world.tiles[ni];
+        if (tt === TILE.DEEP || tt === TILE.SHALLOW || tt === TILE.LAVA) continue;
+        setTile(world, nx, ny, TILE.LAVA);
+        if (world.dirtyTiles) world.dirtyTiles.add(ni);
+      }
+    }
+    for (const c of creaturesInRadius(world, e.x, e.y, e.radius + e.t * 0.8 + 1)) {
+      if (c.dead || c.kind === 'dragon') continue;
+      c.burnTimer = Math.max(c.burnTimer || 0, 1.4);
+    }
+    if (chance(world, 0.5)) {
+      const a = nextRandom(world) * 6.28;
+      addEffect(world, { type: 'explosion', x: e.x + Math.cos(a) * e.radius * (0.5 + nextRandom(world)), y: e.y + Math.sin(a) * e.radius * (0.5 + nextRandom(world)), radius: 1.2, dur: 0.4, color: '#ff8a3d' });
+    }
+  }
+}
+
+export function goldRain(world, x, y) {
+  const R = 8;
+  let people = 0, treasury = 0;
+  for (const c of creaturesInRadius(world, x, y, R)) {
+    if (c.kind === 'human' && !c.dead) {
+      c.wealth = (c.wealth || 0) + randInt(world, 150, 400);
+      c.mood = clamp((c.mood || 50) + 18, 0, 100);
+      addLifeEvent(world, c, '🪙 하늘에서 황금 비가 쏟아졌다');
+      people++;
+    }
+  }
+  for (const k of world.kingdoms) {
+    if (Math.hypot(k.capitalX - x, k.capitalY - y) < R + 14) { k.gold = Math.min(999, (k.gold || 0) + 80); treasury++; }
+  }
+  addEffect(world, { type: 'goldrain', x, y, dur: 3.2, radius: R });
+  emitSfx(world, 'coin');
+  addHistory(world, { type: 'bless', text: `🪙 ${locationName(world, x, y)}에 황금 비가 쏟아졌다! (${people}명 부자, ${treasury}개 왕국 금고 가득)`, x, y, importance: 'minor' });
+  return { people, treasury };
+}
+
+/* ─────────────────────────────────────────────
    날씨 (전역)
    ───────────────────────────────────────────── */
 export const WEATHER_TYPES = Object.freeze({
@@ -603,6 +828,36 @@ export function updateEffects(world, dt) {
     }
     if (e.type === 'tornado') {
       updateTornado(world, e, dt);
+      if (e.t >= e.dur) world.effects.splice(i, 1);
+      continue;
+    }
+    if (e.type === 'blackhole') {
+      updateBlackhole(world, e, dt);
+      if (e.t >= e.dur) world.effects.splice(i, 1);
+      continue;
+    }
+    if (e.type === 'tsar') {
+      if (!e.applied && e.t >= 0.5) { e.applied = true; applyTsar(world, e); }
+      if (e.t >= e.dur) world.effects.splice(i, 1);
+      continue;
+    }
+    if (e.type === 'shower') {
+      e.nextFire -= dt;
+      if (e.nextFire <= 0 && e.fired < e.count) {
+        e.nextFire = rand(world, 0.25, 0.5);
+        e.fired++;
+        launchMeteor(world, e.x + rand(world, -7, 7), e.y + rand(world, -5.5, 5.5), { radius: rand(world, 2.6, 4.2) });
+      }
+      if (e.t >= e.dur && e.fired >= e.count) world.effects.splice(i, 1);
+      continue;
+    }
+    if (e.type === 'tsunami') {
+      updateTsunami(world, e, dt);
+      if (e.t >= e.dur) world.effects.splice(i, 1);
+      continue;
+    }
+    if (e.type === 'volcano') {
+      updateVolcano(world, e, dt);
       if (e.t >= e.dur) world.effects.splice(i, 1);
       continue;
     }

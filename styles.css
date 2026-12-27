@@ -886,3 +886,96 @@ kbd {
   .inspector { top: calc(48px + var(--safe-top)); max-height: calc(100vh - 52px - 150px); }
   .chat-log { bottom: calc(132px + var(--safe-bottom)); max-height: 26vh; }
 }
+
+/* ═══════════════════════════════════════════
+   v3.1.0 — ✨ 도감 · 🏳 외교 · 이름 변경 · 빙의 RPG
+   ═══════════════════════════════════════════ */
+.codex-modal, .dip-modal { width: min(760px, 94vw); max-height: min(84vh, 760px); }
+.codex-modal .modal-body, .dip-modal .modal-body { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.codex-toolbar { display: flex; gap: 8px; align-items: center; }
+.codex-search {
+  flex: 1; min-width: 0; height: 38px; padding: 0 12px; border-radius: 10px;
+  border: 1px solid rgba(255,255,255,0.18); background: rgba(6,16,32,0.55); color: #eef5ff;
+  font-size: 13.5px; outline: none;
+}
+.codex-search:focus { border-color: rgba(255,215,94,0.65); box-shadow: 0 0 0 2px rgba(255,215,94,0.15); }
+.codex-cats { display: flex; flex-wrap: wrap; gap: 6px; }
+.codex-list { display: flex; flex-direction: column; gap: 5px; overflow-y: auto; max-height: 52vh; padding-right: 2px; }
+.codex-item {
+  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
+  padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.1);
+  background: rgba(10,24,46,0.55); color: #eef5ff; cursor: pointer; transition: background .12s, transform .08s;
+}
+.codex-item:hover { background: rgba(40,80,140,0.55); }
+.codex-item:active { transform: scale(0.985); }
+.codex-num {
+  flex: 0 0 auto; min-width: 30px; height: 28px; display: flex; align-items: center; justify-content: center;
+  border-radius: 8px; background: rgba(255,215,94,0.16); color: #ffe79a; font-weight: 800; font-size: 12.5px;
+}
+.codex-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.codex-text b { font-size: 13.5px; font-weight: 700; }
+.codex-text small { font-size: 11.5px; color: var(--muted, #9fb3cc); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.codex-cat { flex: 0 0 auto; font-size: 10.5px; color: #9fb3cc; background: rgba(255,255,255,0.07); padding: 3px 6px; border-radius: 999px; }
+
+.law-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; overflow-y: auto; max-height: 56vh; }
+.law-card {
+  display: flex; align-items: center; gap: 10px; text-align: left; padding: 10px 12px; border-radius: 12px;
+  border: 1px solid rgba(255,255,255,0.12); background: rgba(10,24,46,0.55); color: #eef5ff; cursor: pointer;
+}
+.law-card.on { border-color: rgba(255,215,94,0.65); background: rgba(60,45,10,0.55); box-shadow: 0 0 0 1px rgba(255,215,94,0.25) inset; }
+.law-emoji { font-size: 22px; }
+.law-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.law-body b { font-size: 13.5px; }
+.law-body small { font-size: 11px; color: #9fb3cc; line-height: 1.35; }
+.law-switch { flex: 0 0 auto; font-size: 11px; font-weight: 800; padding: 4px 8px; border-radius: 999px; background: rgba(255,255,255,0.1); color: #9fb3cc; }
+.law-switch.on { background: #ffd75e; color: #2a1c00; }
+
+/* 🏳 외교 */
+.dip-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; overflow-y: auto; max-height: 60vh; padding-right: 2px; }
+.dip-card { border: 1px solid rgba(255,255,255,0.16); border-radius: 14px; overflow: hidden; background: rgba(8,20,40,0.6); }
+.dip-head { display: flex; align-items: center; gap: 9px; padding: 9px 11px; }
+.dip-flag { width: 34px; height: 34px; border-radius: 9px; display: flex; align-items: center; justify-content: center; font-size: 18px; }
+.dip-title { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.dip-title b { font-size: 14px; }
+.dip-title small { font-size: 11px; color: #c7d6e8; }
+.dip-gold { font-size: 12.5px; font-weight: 700; color: #ffe79a; }
+.dip-stats { display: flex; flex-wrap: wrap; gap: 5px 10px; padding: 6px 11px 8px; font-size: 11.5px; color: #c7d6e8; }
+.dip-rels { padding: 4px 11px 8px; display: flex; flex-direction: column; gap: 5px; }
+.dip-rel { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; }
+.dip-rel.war b { color: #ff8a8a; }
+.dip-rel.ally b { color: #ffe79a; }
+.dip-rel-name { min-width: 0; }
+.dip-rel-btns { display: flex; gap: 4px; flex: 0 0 auto; }
+.dip-btn { border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.08); border-radius: 8px; padding: 5px 7px; cursor: pointer; font-size: 13px; }
+.dip-btn:active { transform: scale(0.94); }
+.dip-btn.war:hover { background: rgba(229,72,77,0.45); }
+.dip-btn.peace:hover { background: rgba(255,255,255,0.28); }
+.dip-btn.ally:hover { background: rgba(255,215,94,0.35); }
+.dip-no-rel { font-size: 11.5px; color: #8ea3bd; }
+.dip-actions { display: flex; gap: 6px; padding: 8px 11px 10px; flex-wrap: wrap; }
+.dip-actions .act-btn { padding: 6px 9px; font-size: 12px; }
+
+/* ✏️ 이름 변경 */
+.insp-edit {
+  border: none; background: rgba(255,255,255,0.1); color: #eef5ff; border-radius: 7px;
+  padding: 2px 6px; font-size: 12px; cursor: pointer; margin-left: 5px; vertical-align: middle;
+}
+.insp-edit:hover { background: rgba(255,215,94,0.3); }
+.rename-input {
+  width: 100%; height: 32px; padding: 0 9px; border-radius: 8px; border: 1px solid rgba(255,215,94,0.65);
+  background: rgba(6,16,32,0.7); color: #fff; font-size: 14px; font-weight: 700; outline: none;
+}
+.rename-row { display: flex; gap: 5px; margin-top: 5px; }
+.rename-row .act-btn { padding: 5px 9px; font-size: 11.5px; }
+
+/* 빙의 RPG: 무기 교체 · 동료 버튼 */
+.poss-btn.weapon { background: rgba(140,100,255,0.35); border-color: rgba(190,160,255,0.65); }
+.poss-btn.companion { background: rgba(60,160,110,0.35); border-color: rgba(130,230,170,0.65); }
+.poss-btn.gun { background: rgba(255,190,70,0.32); }
+
+@media (max-width: 540px) {
+  .codex-modal, .dip-modal { width: 98vw; max-height: 88vh; }
+  .law-list { grid-template-columns: 1fr; }
+  .dip-grid { grid-template-columns: 1fr; }
+  .codex-list { max-height: 46vh; }
+}

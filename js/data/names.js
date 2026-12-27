@@ -41,11 +41,29 @@ export function randomHumanName(world, gender) {
   return `${sur}${given}`;
 }
 
-export function randomKingdomName(world, usedNames) {
+export const ELF_KINGDOM_NAMES = [
+  '실바나스', '엘다론', '로스로리엔', '아르벤', '린도린', '실버문', '달빛숲', '이실두르'
+];
+export const ORC_KINGDOM_NAMES = [
+  '드래노쉬', '오그리마', '그롬가르', '아이언포지', '블러드훼어', '울부짖는절벽', '라크타르', '모크나탈'
+];
+export const DWARF_KINGDOM_NAMES = [
+  '카라즈-아눌', '아이언포지', '모리아', '카즈 모단', '룬드하임', '페라딘', '스톰하머', '바위주조소'
+];
+export const MONSTER_NAME_POOL = [
+  '이그니스', '바하무트', '드라코', '살라만더', '페르니르', '스마우그', '니드호그', '라그나',
+  '블레이즈', '인페르노', '발록', '아자젤', '레비아탄', '크라켄', '우리엘', '가브리엘', '미카엘'
+];
+
+export function randomKingdomName(world, usedNames, species = 'human') {
   const used = usedNames || new Set();
-  const free = KINGDOM_NAMES.filter((n) => !used.has(n));
+  const pool = species === 'elf' ? ELF_KINGDOM_NAMES.concat(KINGDOM_NAMES)
+    : species === 'orc' ? ORC_KINGDOM_NAMES.concat(KINGDOM_NAMES)
+    : species === 'dwarf' ? DWARF_KINGDOM_NAMES.concat(KINGDOM_NAMES)
+    : KINGDOM_NAMES;
+  const free = pool.filter((n) => !used.has(n));
   if (free.length > 0) return pick(world, free);
-  return `${pick(world, KINGDOM_NAMES)} ${randInt(world, 2, 9)}세`;
+  return `${pick(world, pool)} ${randInt(world, 2, 9)}세`;
 }
 
 export function randomDragonName(world) {

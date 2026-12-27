@@ -5,7 +5,8 @@
  */
 import {
   TILE, TILE_INFO, WAR_THRESHOLD, CREATURE_BASE, PERSONALITY_TRAITS,
-  JOB_LABELS, isWalkableTile, MAX_POP_PER_KINGDOM
+  JOB_LABELS, isWalkableTile, isWaterTile, MAX_POP_PER_KINGDOM, MAX_CREATURES,
+  SPECIES, SPECIES_KEYS, MONSTER_KINDS, RPG_TITLES, FLYING_KINDS
 } from '../config/constants.js';
 import { nextRandom, rand, randInt, chance, pick, clamp, dist, dist2 } from './rng.js';
 import { randomHumanName, randomDragonName } from '../data/names.js';
@@ -189,11 +190,18 @@ export function createHuman(world, x, y, opts = {}) {
   const child = age < 16;
   const job = opts.job || (role === 'citizen' ? (child ? 'child' : 'citizen') : role);
   const base = CREATURE_BASE.human;
-  const maxHp = base.hp + attrs.strength * 2 + (role === 'hero' ? 110 : role === 'king' ? 25 : 0);
+  const sp = SPECIES[opts.species] || SPECIES.human;
+  const maxHp = Math.max(8, Math.round((base.hp + attrs.strength * 2 + (role === 'hero' ? 110 : role === 'king' ? 25 : 0)) * sp.hpMul));
 
   const c = {
     id: world.nextId++,
     kind: 'human',
+    species: sp.id,
+    scale: 1,
+    level: 1, xp: 0, title: '시민', weapon: 'fist',
+    companionOf: 0, companions: [],
+    frozen: false, grabbed: false, thrown: false, throwVx: 0, throwVy: 0,
+    bosses: {},
     name: opts.name || randomHumanName(world, gender),
     gender,
     age,
@@ -202,7 +210,7 @@ export function createHuman(world, x, y, opts = {}) {
     y: pos.y + rand(world, -0.2, 0.2),
     hp: maxHp,
     maxHp,
-    speed: base.speed,
+    speed: base.speed * sp.speedMul,
     role,
     job,
     kingdomId: opts.kingdomId || 0,
@@ -237,7 +245,7 @@ export function createHuman(world, x, y, opts = {}) {
     animPhase: nextRandom(world) * 6.28,
     moving: false,
     facing: nextRandom(world) * 6.28,
-    lifespan: 62 + (traits.includes('온화한') ? 6 : 0) + randInt(world, 0, 16),
+    lifespan: 62 + (traits.includes('온화한') ? 6 : 0) + randInt(world, 0, 16) + sp.lifespan,
     variant: Math.floor(nextRandom(world) * 1000),
     wanted: false,
     crimes: 0,
@@ -259,13 +267,27 @@ export function createHuman(world, x, y, opts = {}) {
   return c;
 }
 
+const MONSTER_NAMES = {
+  skeleton: ['해골 병사', '해골 궁수', '해골 기사', '뼈 전사'],
+  demon: ['발록', '아자젤', '인페르니', '베르제브'],
+  golem: ['바위 골렘', '고대 골렘', '철갑 골렘'],
+  angel: ['우리엘', '가브리엘', '라파엘', '미카엘'],
+  kraken: ['크라켄', '레비아탄', '대왕 크라켄'],
+  ufo: ['UFO-01', 'UFO-02', '모선 Ufo']
+};
+
 export function createBeast(world, kind, x, y, opts = {}) {
-  const pos = spawnPos(world, x, y, opts.scatter !== undefined ? opts.scatter : 2.4);
+  const pos = kind === 'kraken' ? { x: clamp(x, 0.5, world.width - 0.5), y: clamp(y, 0.5, world.height - 0.5) } : spawnPos(world, x, y, opts.scatter !== undefined ? opts.scatter : 2.4);
   const base = CREATURE_BASE[kind] || CREATURE_BASE.sheep;
   const c = {
     id: world.nextId++,
     kind,
-    name: opts.name || (kind === 'dragon' ? randomDragonName(world) : kind === 'zombie' ? '좀비' : kind === 'sheep' ? '양' : '늑대'),
+    species: kind,
+    scale: 1, level: 1, xp: 0, title: '',
+    companionOf: 0, companions: [],
+    frozen: false, grabbed: false, thrown: false, throwVx: 0, throwVy: 0,
+    bosses: {},
+    name: opts.name || (kind === 'dragon' ? randomDragonName(world) : MONSTER_NAMES[kind] ? pick(world, MONSTER_NAMES[kind]) : kind === 'zombie' ? '좀비' : kind === 'sheep' ? '양' : '늑대'),
     gender: chance(world, 0.5) ? 'm' : 'f',
     age: opts.age !== undefined ? opts.age : 1,
     birthDay: world.timeDays,
@@ -332,48 +354,142 @@ export function spawnDragon(world, x, y) {
   d.breathCooldown = rand(world, 0.8, 2.2);
   return d;
 }
+export function spawnSkeleton(world, x, y) { return createBeast(world, 'skeleton', x, y, { scatter: 1.0 }); }
+export function spawnDemon(world, x, y) { const d = createBeast(world, 'demon', x, y, { scatter: 1.4 }); d.breathCooldown = rand(world, 1.2, 2.4); return d; }
+export function spawnGolem(world, x, y) { return createBeast(world, 'golem', x, y, { scatter: 1.4 }); }
+export function spawnAngel(world, x, y) { return createBeast(world, 'angel', x, y, { scatter: 1.4 }); }
+export function spawnUfo(world, x, y) { const d = createBeast(world, 'ufo', x, y, { scatter: 1.6 }); d.beamCooldown = rand(world, 1.0, 2.0); return d; }
+export function spawnKraken(world, x, y) {
+  // 크라켄은 바다에만 — 근처 바다 타일 탐색
+  let px = Math.floor(x), py = Math.floor(y);
+  if (!inBounds(world, px, py) || !isWaterTile(tileAt(world, px, py))) {
+    let found = null;
+    for (let r = 1; r <= 16 && !found; r++) {
+      for (let dy = -r; dy <= r && !found; dy++) for (let dx = -r; dx <= r && !found; dx++) {
+        const tx = px + dx, ty = py + dy;
+        if (inBounds(world, tx, ty) && isWaterTile(tileAt(world, tx, ty))) found = { x: tx, y: ty };
+      }
+    }
+    if (found) { px = found.x; py = found.y; } else { px = clamp(px, 1, world.width - 2); py = clamp(py, 1, world.height - 2); }
+  }
+  return createBeast(world, 'kraken', px + 0.5, py + 0.5, { scatter: 1.2 });
+}
+
+/* 성능 보호 상한 — 남은 소환 가능 수 */
+export function spawnBudget(world, want) {
+  const alive = world.creatures.length;
+  const room = Math.max(0, MAX_CREATURES - alive);
+  return Math.min(want, room);
+}
 
 export function spawnSheepGroup(world, x, y, count = 5) {
   const out = [];
-  for (let i = 0; i < count; i++) out.push(spawnSheep(world, x + rand(world, -2.5, 2.5), y + rand(world, -2.5, 2.5)));
+  const n = spawnBudget(world, count);
+  for (let i = 0; i < n; i++) out.push(spawnSheep(world, x + rand(world, -2.5, 2.5), y + rand(world, -2.5, 2.5)));
+  out.capped = n < count;
   return out;
 }
 export function spawnWolfGroup(world, x, y, count = 4) {
   const out = [];
-  for (let i = 0; i < count; i++) out.push(spawnWolf(world, x + rand(world, -2.5, 2.5), y + rand(world, -2.5, 2.5)));
+  const n = spawnBudget(world, count);
+  for (let i = 0; i < n; i++) out.push(spawnWolf(world, x + rand(world, -2.5, 2.5), y + rand(world, -2.5, 2.5)));
+  out.capped = n < count;
   return out;
 }
 export function spawnZombieGroup(world, x, y, count = 8) {
   const out = [];
-  for (let i = 0; i < count; i++) out.push(spawnZombie(world, x + rand(world, -4, 4), y + rand(world, -4, 4)));
+  const n = spawnBudget(world, count);
+  for (let i = 0; i < n; i++) out.push(spawnZombie(world, x + rand(world, -4, 4), y + rand(world, -4, 4)));
+  out.capped = n < count;
   return out;
 }
 export function spawnDragonGroup(world, x, y, count = 1) {
   const out = [];
-  for (let i = 0; i < count; i++) out.push(spawnDragon(world, x + rand(world, -3, 3), y + rand(world, -3, 3)));
+  const n = spawnBudget(world, count);
+  for (let i = 0; i < n; i++) out.push(spawnDragon(world, x + rand(world, -3, 3), y + rand(world, -3, 3)));
   if (out.length) addHistory(world, { type: 'dragon', text: `드래곤 ${count}마리가 하늘에 나타났다!`, x: out[0].x, y: out[0].y, importance: 'major' });
+  out.capped = n < count;
+  return out;
+}
+export function spawnMonsterGroup(world, kind, x, y, count = 1, opts = {}) {
+  const out = [];
+  const n = spawnBudget(world, count);
+  for (let i = 0; i < n; i++) {
+    const ox = x + rand(world, -3, 3), oy = y + rand(world, -3, 3);
+    let c;
+    switch (kind) {
+      case 'skeleton': c = spawnSkeleton(world, ox, oy); break;
+      case 'demon': c = spawnDemon(world, ox, oy); break;
+      case 'golem': c = spawnGolem(world, ox, oy); break;
+      case 'angel': c = spawnAngel(world, ox, oy); break;
+      case 'kraken': c = spawnKraken(world, ox, oy); break;
+      case 'ufo': c = spawnUfo(world, ox, oy); break;
+      case 'dragon': c = spawnDragon(world, ox, oy); break;
+      case 'zombie': c = spawnZombie(world, ox, oy); break;
+      case 'wolf': c = spawnWolf(world, ox, oy); break;
+      case 'sheep': c = spawnSheep(world, ox, oy); break;
+      default: c = null;
+    }
+    if (c) { if (opts.name) c.name = opts.name; out.push(c); }
+  }
+  out.capped = n < count;
   return out;
 }
 
+/* 새 종족 무리 소환: 같은 종족 왕국이 있으면 합류, 없으면 새 왕국 건국 */
+export function spawnSpeciesGroup(world, x, y, species, count = 4) {
+  const sp = SPECIES[species] || SPECIES.human;
+  const pos = findWalkableNear(world, x, y, 12);
+  let k = nearestKingdomTo(world, pos.x, pos.y, 7);
+  if (k && (k.species || 'human') !== sp.id) k = null;
+  if (!k) {
+    const same = world.kingdoms.filter((kk) => (kk.species || 'human') === sp.id)
+      .sort((a, b) => dist(a.capitalX, a.capitalY, pos.x, pos.y) - dist(b.capitalX, b.capitalY, pos.x, pos.y))[0];
+    if (same && dist(same.capitalX, same.capitalY, pos.x, pos.y) < 26) k = same;
+  }
+  const spawned = [];
+  const n = spawnBudget(world, count);
+  if (k) {
+    for (let i = 0; i < n; i++) {
+      const c = createHuman(world, pos.x + rand(world, -2.5, 2.5), pos.y + rand(world, -2.5, 2.5), { kingdomId: k.id, species: sp.id, age: rand(world, 18, 42) });
+      assignBestJob(world, c, k);
+      spawned.push(c);
+    }
+    k.food = Math.min(999, k.food + n * 1.5);
+    return { kingdom: k, spawned, joined: true, capped: n < count, species: sp.id };
+  }
+  k = createKingdom(world, pos.x, pos.y, { populateCount: Math.max(1, n - 1), species: sp.id });
+  const king = findCreature(world, k.kingId);
+  if (king) spawned.push(king);
+  for (const c of world.creatures) if (c.kingdomId === k.id && !spawned.includes(c)) spawned.push(c);
+  return { kingdom: k, spawned, joined: false, capped: n < count, species: sp.id };
+}
+
 /* 인간 무리 소환: 기존 왕국 합류 또는 새 왕국 건국 */
-export function spawnHumans(world, x, y, count = 4) {
+export function spawnHumans(world, x, y, count = 4, opts = {}) {
+  const species = opts.species || 'human';
+  if (species !== 'human') {
+    const r = spawnSpeciesGroup(world, x, y, species, count);
+    return { kingdom: r.kingdom, spawned: r.spawned, joined: r.joined, capped: r.capped };
+  }
   const pos = findWalkableNear(world, x, y, 12);
   let k = nearestKingdomTo(world, pos.x, pos.y, 7);
   const spawned = [];
+  const n = spawnBudget(world, count);
   if (k) {
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < n; i++) {
       const c = createHuman(world, pos.x + rand(world, -2.5, 2.5), pos.y + rand(world, -2.5, 2.5), { kingdomId: k.id, age: rand(world, 18, 42) });
       assignBestJob(world, c, k);
       spawned.push(c);
     }
-    k.food = Math.min(999, k.food + count * 1.5);
-    return { kingdom: k, spawned, joined: true };
+    k.food = Math.min(999, k.food + n * 1.5);
+    return { kingdom: k, spawned, joined: true, capped: n < count };
   }
-  k = createKingdom(world, pos.x, pos.y, { populateCount: Math.max(1, count - 1) });
+  k = createKingdom(world, pos.x, pos.y, { populateCount: Math.max(1, Math.min(n, count) - 1) });
   const king = findCreature(world, k.kingId);
   if (king) spawned.push(king);
   for (const c of world.creatures) if (c.kingdomId === k.id && !spawned.includes(c)) spawned.push(c);
-  return { kingdom: k, spawned, joined: false };
+  return { kingdom: k, spawned, joined: false, capped: n < count };
 }
 
 /* 특수 인물 소환: 살인범 · 영웅 · 성직자 · 학자 */
@@ -430,6 +546,7 @@ export function countKingdomJobs(world, k) {
 
 export function assignBestJob(world, c, k) {
   if (!c || c.kind !== 'human' || !k) return;
+  if (!Array.isArray(k.buildingIds)) { if (c.job === 'citizen' || !c.job) c.job = 'citizen'; return; }
   if (c.role !== 'citizen') { c.job = c.role; return; }
   if (c.age < 16) { c.job = 'child'; return; }
   let farms = 0, sites = 0;
@@ -467,8 +584,9 @@ export function assignBestJob(world, c, k) {
 export function canStand(world, c, x, y) {
   const tx = Math.floor(x), ty = Math.floor(y);
   if (tx < 0 || ty < 0 || tx >= world.width || ty >= world.height) return false;
-  if (c.kind === 'dragon') return true;
+  if (c.kind === 'dragon' || c.kind === 'angel' || c.kind === 'ufo') return true;
   const t = world.tiles[ty * world.width + tx];
+  if (c.kind === 'kraken') return isWaterTile(t);
   if (!isWalkableTile(t)) return false;
   const bid = world.occupied[ty * world.width + tx];
   if (bid) {
@@ -555,13 +673,42 @@ export function shootProjectile(world, owner, type, tx, ty, opts = {}) {
   return p;
 }
 
+/* ── 크기·종족·레벨에 따른 공격/방어 배율 ── */
+export function attackMul(c) {
+  if (!c) return 1;
+  let m = 1;
+  const sp = SPECIES[c.species];
+  if (sp) m *= sp.dmgMul;
+  if (c.level > 1) m *= 1 + (c.level - 1) * 0.08;
+  if (c.scale > 1.05) m *= 2.2;
+  else if (c.scale < 0.95) m *= 0.55;
+  if (c.blessed) m *= 1.15;
+  return m;
+}
+export function defenseMul(c) {
+  if (!c) return 1;
+  let m = 1;
+  const sp = SPECIES[c.species];
+  if (sp) m *= sp.defMul;
+  if (c.scale > 1.05) m *= 0.45;
+  if (c.blessed) m *= 0.85;
+  return m;
+}
+
 export function damageCreature(world, c, amount, opts = {}) {
   if (!c || c.dead) return false;
+  if (opts.killer && opts.killer.id) c.lastAttacker = opts.killer.id;
+  else if (opts.sourceId) c.lastAttacker = opts.sourceId;
   if (c.immortal && opts.ignoreImmortal !== true) {
     c.hp = Math.max(1, c.hp - amount * 0.35);
     return false;
   }
-  c.hp -= amount;
+  if (world.laws && world.laws.allImmortal && !opts.absolute) {
+    c.hp = Math.max(1, c.hp - amount * 0.2);
+    return false;
+  }
+  const amt = Math.max(0.5, amount * defenseMul(c));
+  c.hp -= amt;
   if (opts.burn) c.burnTimer = Math.max(c.burnTimer || 0, opts.burn);
   if (opts.sick) c.sick = true;
   if (c.hp <= 0) {
@@ -571,9 +718,83 @@ export function damageCreature(world, c, amount, opts = {}) {
   return false;
 }
 
+/* ── 빙의 RPG: 경험치·레벨·칭호 ── */
+export function titleFor(c) {
+  if (!c) return '시민';
+  const b = c.bosses || {};
+  if (b.dragon) return '드래곤 슬레이어';
+  if (b.kraken) return '크라켄 헌터';
+  if (b.ufo) return '외계인 사냥꾼';
+  if (b.demon) return '악마 퇴치자';
+  let t = '시민';
+  for (const r of RPG_TITLES) if ((c.level || 1) >= r.min) t = r.title;
+  return t;
+}
+export function grantXp(world, c, amount, reason = '') {
+  if (!c || c.dead || c.kind !== 'human' || !(amount > 0)) return false;
+  c.xp = (c.xp || 0) + amount;
+  let leveled = false;
+  let guard = 0;
+  while (guard++ < 20) {
+    const need = 100 + ((c.level || 1) - 1) * 70;
+    if (c.xp < need) break;
+    c.xp -= need;
+    c.level = (c.level || 1) + 1;
+    c.maxHp = Math.round((c.maxHp || 60) + 14);
+    c.hp = c.maxHp;
+    if (c.attrs) c.attrs.strength = Math.min(20, (c.attrs.strength || 5) + 1);
+    leveled = true;
+  }
+  const oldTitle = c.title || '시민';
+  c.title = titleFor(c);
+  if (leveled) {
+    addLifeEvent(world, c, `⭐ 레벨 ${c.level} 달성! (${c.title})`);
+    addEffect(world, { type: 'bless', x: c.x, y: c.y, radius: 2.2, dur: 0.8, small: true });
+    if (c.title !== oldTitle) addHistory(world, { type: 'hero', text: `'${c.name}'이(가) '${c.title}' 칭호를 얻었다!`, x: c.x, y: c.y, importance: 'minor' });
+  }
+  void reason;
+  return leveled;
+}
+
+const ABSOLUTE_CAUSES = new Set(['nuke', 'tsar', 'blackhole', 'smite', 'delete', 'smiteMonsters']);
+
 export function killCreature(world, c, cause = 'unknown', opts = {}) {
   if (!c || c.dead) return;
+  if (world.laws && world.laws.allImmortal && !ABSOLUTE_CAUSES.has(cause) && !opts.absolute) {
+    c.hp = Math.max(1, c.hp);
+    return;
+  }
   c.dead = true;
+  // 부활용 무덤 기록 (인간만, 최근 24명)
+  if (c.kind === 'human') {
+    world.graveyard = world.graveyard || [];
+    world.graveyard.push({
+      name: c.name, gender: c.gender, age: c.age, species: c.species || 'human', role: c.role, job: c.job,
+      kingdomId: c.kingdomId || 0, traits: (c.traits || []).slice(), attrs: c.attrs ? { ...c.attrs } : undefined,
+      scale: c.scale || 1, level: c.level || 1, xp: c.xp || 0, title: c.title || '시민', wealth: c.wealth || 0,
+      x: c.x, y: c.y, year: world.year || 1, cause
+    });
+    if (world.graveyard.length > 24) world.graveyard.shift();
+  }
+  // 킬러 크레딧 (XP·보스 처치)
+  const kid = opts.killerId || (opts.killer && opts.killer.id) || opts.sourceId || c.lastAttacker || 0;
+  if (kid && kid !== c.id) {
+    const killer = findCreature(world, kid);
+    if (killer && killer.kind === 'human' && !killer.dead) {
+      const isBoss = c.kind === 'dragon' || c.kind === 'kraken' || c.kind === 'ufo' || c.kind === 'demon' || c.kind === 'golem' || c.kind === 'angel';
+      grantXp(world, killer, isBoss ? 120 : c.kind === 'human' ? 30 : 18, 'kill');
+      if (isBoss) {
+        killer.bosses = killer.bosses || {};
+        killer.bosses[c.kind] = (killer.bosses[c.kind] || 0) + 1;
+        killer.kills = (killer.kills || 0) + 1;
+        const reward = { dragon: 2000, kraken: 2500, ufo: 2200, demon: 1500, golem: 1200, angel: 1800 }[c.kind] || 1000;
+        killer.wealth = (killer.wealth || 0) + reward;
+        killer.title = titleFor(killer);
+        addHistory(world, { type: 'hero', text: `🗡️ '${killer.name}'이(가) ${c.kind === 'dragon' ? '드래곤' : c.kind === 'kraken' ? '크라켄' : c.kind === 'ufo' ? 'UFO' : c.kind === 'demon' ? '악마' : c.kind === 'golem' ? '골렘' : '천사'} '${c.name}'을(를) 처치했다! (${reward}G, 칭호: ${killer.title})`, x: c.x, y: c.y, importance: 'major' });
+        if (killer.kingdomId) { const kk = kingdomById(world, killer.kingdomId); if (kk) kk.gold = Math.min(999, kk.gold + Math.round(reward / 100)); }
+      }
+    }
+  }
   const i = world.creatures.indexOf(c);
   if (i >= 0) world.creatures.splice(i, 1);
   if (world._byId) world._byId.delete(c.id);
@@ -888,10 +1109,10 @@ export function autoBirthTick(world) {
     if (dist(c.x, c.y, s.x, s.y) > 8) continue;
     const k = c.kingdomId ? kingdomById(world, c.kingdomId) : null;
     if (!k) continue;
-    if (k.food < 3) continue;
+    if (k.food < 3 && !(world.laws && world.laws.noHunger)) continue;
     const pop = world.stats ? world.stats.pop : world.creatures.length;
     if (pop >= MAX_POP_PER_KINGDOM * Math.max(1, world.kingdoms.length)) continue;
-    if (!chance(world, 0.05)) continue;
+    if (!chance(world, (world.laws && world.laws.turboGrowth) ? 0.11 : 0.05)) continue;
     const mother = c.gender === 'f' ? c : s;
     const father = c.gender === 'f' ? s : c;
     if (giveBirth(world, mother, father)) births++;
@@ -911,11 +1132,16 @@ function isEnemyKingdom(k, otherKingdomId) {
   return (k.relations[otherKingdomId] ?? 0) <= WAR_THRESHOLD;
 }
 
+export function isHostileMonster(o) {
+  return o.kind === 'zombie' || o.kind === 'skeleton' || o.kind === 'demon' || o.kind === 'golem' ||
+    o.kind === 'ufo' || o.kind === 'kraken' || o.kind === 'dragon' || o.kind === 'wolf';
+}
+
 function nearestHostileToHuman(world, c, radius) {
   const k = getKingdomSafe(world, c);
   return nearestCreature(world, c.x, c.y, radius, (o) => {
     if (o.id === c.id) return false;
-    if (o.kind === 'zombie' || o.kind === 'dragon' || o.kind === 'wolf') return true;
+    if (isHostileMonster(o)) return true;
     if (o.kind === 'human' && o.role === 'murderer' && c.role !== 'murderer') return true;
     if (o.kind === 'human' && c.role !== 'murderer' && k && o.kingdomId && isEnemyKingdom(k, o.kingdomId)) return true;
     return false;
@@ -931,7 +1157,7 @@ function nearestPursuer(world, c, radius) {
 
 function findHeroTarget(world, c, radius) {
   return nearestCreature(world, c.x, c.y, radius, (o) =>
-    o.id !== c.id && (o.kind === 'zombie' || o.kind === 'dragon' || o.kind === 'wolf' || (o.kind === 'human' && o.role === 'murderer'))
+    o.id !== c.id && (isHostileMonster(o) || (o.kind === 'human' && o.role === 'murderer'))
   );
 }
 
@@ -947,7 +1173,7 @@ function findMurderVictim(world, c, radius) {
 function nearestMilitaryTarget(world, c, radius, enemyIds) {
   return nearestCreature(world, c.x, c.y, radius, (o) => {
     if (o.id === c.id) return false;
-    if (o.kind === 'zombie' || o.kind === 'dragon' || o.kind === 'wolf') return true;
+    if (isHostileMonster(o)) return true;
     if (o.kind === 'human' && o.role === 'murderer') return true;
     if (o.kind === 'human' && o.kingdomId && enemyIds.includes(o.kingdomId)) return true;
     return false;
@@ -1065,6 +1291,7 @@ function thinkHuman(world, c, k) {
     startWander(world, c, k, 9); return;
   }
   if (c.role === 'murderer') {
+    if (world.laws && world.laws.friendlyMonsters) { startWander(world, c, null, 8); return; }
     const pursuer = nearestPursuer(world, c, 4.5);
     if (pursuer) {
       c.state = 'flee'; c.stateTimer = 1.4;
@@ -1243,9 +1470,10 @@ function actHuman(world, c, k, dt) {
           c.facing = Math.sin(world.simSeconds * 3 + c.variant) > 0 ? 0 : Math.PI;
           if (c.workTimer >= 1.0) {
             c.workTimer = 0;
-            if (k) k.food = Math.min(999, k.food + 1.2);
+            if (k) k.food = Math.min(999, k.food + 1.2 * (world.laws && world.laws.noHunger ? 2 : 1));
             growFarmAt(world, c.targetX, c.targetY);
             c.mood = clamp(c.mood + 0.4, 0, 100);
+            if (c.isPlayer) grantXp(world, c, 6, 'work');
           }
         }
         c.stateTimer -= dt;
@@ -1261,7 +1489,7 @@ function actHuman(world, c, k, dt) {
             c.workTimer = 0;
             if (tileAt(world, Math.floor(c.targetX), Math.floor(c.targetY)) === TILE.FOREST) {
               setTile(world, Math.floor(c.targetX), Math.floor(c.targetY), TILE.GRASS);
-              if (k) k.wood = Math.min(999, k.wood + 2);
+              if (k) k.wood = Math.min(999, k.wood + 2 + (c.species === 'dwarf' ? 1 : 0));
               addEffect(world, { type: 'chips', x: c.targetX + 0.5, y: c.targetY + 0.5, dur: 0.5 });
             }
             c.state = 'idle'; c.thinkTimer = 0;
@@ -1277,7 +1505,7 @@ function actHuman(world, c, k, dt) {
           c.moving = false; c.workTimer += dt;
           const b = findOwnBuildingById(world, c.targetBuildingId);
           if (b && b.progress < 1 && !b.destroyed) {
-            const rate = 0.085 * (c.traits.includes('근면한') ? 1.35 : 1);
+            const rate = 0.085 * (c.traits.includes('근면한') ? 1.35 : 1) * (world.laws && world.laws.turboGrowth ? 2 : 1);
             b.progress = Math.min(1, b.progress + dt * rate);
             if (c.workTimer >= 0.55) {
               c.workTimer = 0;
@@ -1324,7 +1552,7 @@ function actHuman(world, c, k, dt) {
         if (c.workTimer >= 2.2) {
           c.workTimer = 0;
           if (k) {
-            const gain = 6 * (c.traits.includes('지혜로운') ? 1.4 : 1);
+            const gain = 6 * (c.traits.includes('지혜로운') ? 1.4 : 1) * (world.laws && world.laws.turboGrowth ? 2 : 1);
             addTechProgress(world, k, gain);
             c.mood = clamp(c.mood + 0.5, 0, 100);
             addLifeEvent(world, c, '🎓 연구에 몰두했다', 0.06);
@@ -1401,7 +1629,7 @@ function stepHuman(world, c, dt) {
     const k = getKingdomSafe(world, c);
     if (k) assignBestJob(world, c, k);
   }
-  if (c.age > c.lifespan && !c.immortal && chance(world, dt * (0.22 + (c.age - c.lifespan) * 0.04))) {
+  if (c.age > c.lifespan && !c.immortal && !(world.laws && world.laws.allImmortal) && chance(world, dt * (0.22 + (c.age - c.lifespan) * 0.04))) {
     killCreature(world, c, 'oldAge');
     return;
   }
@@ -1435,6 +1663,31 @@ function stepHuman(world, c, dt) {
 
   if (c.liftTimer > 0) return; // 토네이도에 휩쓸린 중
 
+  // 동료: 영입한 주인의 뒤를 따라다니며 함께 싸운다
+  if (c.companionOf) {
+    const leader = findCreature(world, c.companionOf);
+    if (!leader || leader.dead) { c.companionOf = 0; }
+    else if (!(world.player && world.player.active && world.player.creatureId === leader.id)) {
+      const d = Math.hypot(leader.x - c.x, leader.y - c.y);
+      if (d > 2.4) { moveToward(world, c, leader.x, leader.y, (c.speed || 2.15) * 1.05, dt); return; }
+    } else {
+      // 플레이어의 동료: 주인 곁에서 대기하며 적을 쫓는다
+      const d = Math.hypot(leader.x - c.x, leader.y - c.y);
+      c.attackCooldown = Math.max(0, c.attackCooldown - dt);
+      const foe = nearestCreature(world, c.x, c.y, 6, (o) => o.id !== c.id && (isHostileMonster(o) || (o.kind === 'human' && o.role === 'murderer')));
+      if (foe) {
+        const fd = Math.hypot(foe.x - c.x, foe.y - c.y);
+        if (fd > 1.0) moveToward(world, c, foe.x, foe.y, (c.speed || 2.15) * 1.1, dt);
+        else if (c.attackCooldown <= 0) {
+          c.attackCooldown = 0.8;
+          damageCreature(world, foe, 12 * attackMul(c), { sourceId: c.id, cause: 'companion' });
+          addEffect(world, { type: 'slash', x: (c.x + foe.x) / 2, y: (c.y + foe.y) / 2, angle: Math.atan2(foe.y - c.y, foe.x - c.x), dur: 0.16 });
+        }
+      } else if (d > 2.2) moveToward(world, c, leader.x, leader.y, (c.speed || 2.15), dt);
+      else c.moving = false;
+      return;
+    }
+  }
   const k = getKingdomSafe(world, c);
   c.thinkTimer -= dt;
   if (c.thinkTimer <= 0) {
@@ -1453,6 +1706,7 @@ function stepZombie(world, c, dt) {
     c.hp -= dt * 8;
     if (c.hp <= 0) { killCreature(world, c, 'fire'); return; }
   }
+  if (world.laws && world.laws.friendlyMonsters) { if (c.state !== 'wander') startWander(world, c, null, 9); wanderStep(world, c, dt, null); return; }
   c.thinkTimer -= dt;
   if (c.thinkTimer <= 0) {
     c.thinkTimer = 0.42 + (c.variant % 50) * 0.005;
@@ -1526,7 +1780,7 @@ function stepWolf(world, c, dt) {
   if (c.thinkTimer <= 0) {
     c.thinkTimer = 0.45;
     const sheep = nearestCreature(world, c.x, c.y, 14, (o) => o.kind === 'sheep');
-    const human = nearestCreature(world, c.x, c.y, 9, (o) => o.kind === 'human' && o.role !== 'hero' && o.role !== 'soldier' && o.role !== 'guard');
+    const human = (world.laws && world.laws.friendlyMonsters) ? null : nearestCreature(world, c.x, c.y, 9, (o) => o.kind === 'human' && o.role !== 'hero' && o.role !== 'soldier' && o.role !== 'guard');
     const t = sheep || human;
     if (t) { c.targetId = t.id; c.state = 'hunt'; }
     else { c.targetId = 0; if (c.state !== 'wander') startWander(world, c, null, 8); }
@@ -1603,6 +1857,7 @@ function buildingTiles(b) {
 
 function stepDragon(world, c, dt) {
   c.wingPhase += dt * 9;
+  if (world.laws && world.laws.friendlyMonsters) { if (c.state !== 'wander') { c.state = 'wander'; } c.thinkTimer -= dt; if (c.thinkTimer <= 0) { c.thinkTimer = 2.2; const land = randomLandTile(world, c.x, c.y, 18); c.targetX = land.x + 0.5; c.targetY = land.y + 0.5; } moveToward(world, c, c.targetX, c.targetY, CREATURE_BASE.dragon.speed * 0.7, dt); return; }
   if (c.breathing) {
     c.breathTimer -= dt;
     c.breathTick -= dt;
@@ -1666,6 +1921,248 @@ function stepDragon(world, c, dt) {
   }
 }
 
+/* ── 해골 군단 (언데드) ── */
+function stepSkeleton(world, c, dt) {
+  c.attackCooldown = Math.max(0, c.attackCooldown - dt);
+  if (world.laws && world.laws.friendlyMonsters) { if (c.state !== 'wander') startWander(world, c, null, 9); wanderStep(world, c, dt, null); return; }
+  c.thinkTimer -= dt;
+  if (c.thinkTimer <= 0) {
+    c.thinkTimer = 0.5;
+    const t = nearestCreature(world, c.x, c.y, 16, (o) => o.kind === 'human' && !o.dead && o.role !== 'murderer');
+    if (t) { c.targetId = t.id; c.state = 'hunt'; } else { c.targetId = 0; if (c.state !== 'wander') startWander(world, c, null, 8); }
+  }
+  const t = c.targetId ? findCreature(world, c.targetId) : null;
+  if (t && !t.dead && t.kind === 'human') {
+    const d = Math.hypot(t.x - c.x, t.y - c.y);
+    if (d > 0.9) moveToward(world, c, t.x, t.y, CREATURE_BASE.skeleton.speed, dt);
+    else {
+      c.moving = false; c.facing = Math.atan2(t.y - c.y, t.x - c.x);
+      if (c.attackCooldown <= 0) {
+        c.attackCooldown = 0.9;
+        addEffect(world, { type: 'slash', x: (c.x + t.x) / 2, y: (c.y + t.y) / 2, angle: c.facing, dur: 0.16, color: '#d9e6ef' });
+        emitSfx(world, 'bite');
+        damageCreature(world, t, 12, { sourceId: c.id, cause: 'skeleton' });
+      }
+    }
+    return;
+  }
+  wanderStep(world, c, dt, null);
+}
+
+/* ── 악마 — 화염 근접 + 불 확산, 영웅·천사와 적대 ── */
+function stepDemon(world, c, dt) {
+  c.attackCooldown = Math.max(0, c.attackCooldown - dt);
+  c.breathCooldown = Math.max(0, (c.breathCooldown || 0) - dt);
+  if (world.laws && world.laws.friendlyMonsters) { if (c.state !== 'wander') startWander(world, c, null, 9); wanderStep(world, c, dt, null); return; }
+  c.thinkTimer -= dt;
+  if (c.thinkTimer <= 0) {
+    c.thinkTimer = 0.5;
+    // 영웅·천사·주민 우선
+    const t = nearestCreature(world, c.x, c.y, 22, (o) => (o.kind === 'human' && !o.dead) || o.kind === 'angel');
+    if (t) { c.targetId = t.id; c.state = 'hunt'; } else { c.targetId = 0; if (c.state !== 'wander') startWander(world, c, null, 9); }
+  }
+  const t = c.targetId ? findCreature(world, c.targetId) : null;
+  if (t && !t.dead) {
+    const d = Math.hypot(t.x - c.x, t.y - c.y);
+    if (d > 1.1) moveToward(world, c, t.x, t.y, CREATURE_BASE.demon.speed, dt);
+    else {
+      c.moving = false; c.facing = Math.atan2(t.y - c.y, t.x - c.x);
+      if (c.attackCooldown <= 0) {
+        c.attackCooldown = 0.9;
+        addEffect(world, { type: 'slash', x: (c.x + t.x) / 2, y: (c.y + t.y) / 2, angle: c.facing, dur: 0.2, color: '#ff6a2a' });
+        emitSfx(world, 'fire');
+        damageCreature(world, t, 22, { sourceId: c.id, cause: 'demon', burn: 1.4 });
+      }
+    }
+    if (c.breathCooldown <= 0 && d < 9) {
+      c.breathCooldown = 3.0;
+      const ang = Math.atan2(t.y - c.y, t.x - c.x);
+      for (let k = 1; k <= 5; k++) {
+        const fx = Math.floor(c.x + Math.cos(ang) * k * 0.9), fy = Math.floor(c.y + Math.sin(ang) * k * 0.9);
+        if (chance(world, 0.55)) igniteTile(world, fx, fy, 4);
+      }
+      addEffect(world, { type: 'explosion', x: t.x, y: t.y, radius: 1.6, dur: 0.5, color: '#ff7a2a' });
+    }
+    return;
+  }
+  wanderStep(world, c, dt, null);
+}
+
+/* ── 거대 골렘 — 느리지만 압도적 체력·범위 강타 ── */
+function stepGolem(world, c, dt) {
+  c.attackCooldown = Math.max(0, c.attackCooldown - dt);
+  if (world.laws && world.laws.friendlyMonsters) { if (c.state !== 'wander') startWander(world, c, null, 6); wanderStep(world, c, dt, null); return; }
+  c.thinkTimer -= dt;
+  if (c.thinkTimer <= 0) {
+    c.thinkTimer = 0.8;
+    const t = nearestCreature(world, c.x, c.y, 26, (o) => o.kind === 'human' && !o.dead);
+    if (t) { c.targetId = t.id; c.state = 'hunt'; } else { c.targetId = 0; if (c.state !== 'wander') startWander(world, c, null, 7); }
+  }
+  const t = c.targetId ? findCreature(world, c.targetId) : null;
+  if (t && !t.dead) {
+    const d = Math.hypot(t.x - c.x, t.y - c.y);
+    if (d > 2.1) moveToward(world, c, t.x, t.y, CREATURE_BASE.golem.speed, dt);
+    else {
+      c.moving = false; c.facing = Math.atan2(t.y - c.y, t.x - c.x);
+      if (c.attackCooldown <= 0) {
+        c.attackCooldown = 1.9;
+        addEffect(world, { type: 'ring', x: c.x, y: c.y, radius: 2.6, dur: 0.5, color: '#c9b48a' });
+        addEffect(world, { type: 'explosion', x: c.x, y: c.y, radius: 2.2, dur: 0.45, color: '#b8a888' });
+        setShake(world, 1.6);
+        emitSfx(world, 'quake');
+        for (const o of creaturesInRadius(world, c.x, c.y, 2.6)) {
+          if (o.id === c.id || o.dead || o.kind === 'golem') continue;
+          if (o.kind === 'human' || o.kind === 'sheep' || o.kind === 'wolf') damageCreature(world, o, 26, { sourceId: c.id, cause: 'golem' });
+        }
+        for (const b of world.buildings.slice()) {
+          if (b.destroyed) continue;
+          if (Math.hypot(b.x - c.x, b.y - c.y) <= 2.6 + b.size * 0.4) damageBuilding(world, b, 46, { cause: 'golem' });
+        }
+      }
+    }
+    return;
+  }
+  wanderStep(world, c, dt, null);
+}
+
+/* ── 천사 — 하늘 수호자: 주민 치유·축복 + 악마/좀비/드래곤/살인범 토벌 ── */
+function stepAngel(world, c, dt) {
+  c.attackCooldown = Math.max(0, c.attackCooldown - dt);
+  c.workTimer = (c.workTimer || 0) + dt;
+  c.wingPhase = (c.wingPhase || 0) + dt * 7;
+  if (c.workTimer >= 2.0) {
+    c.workTimer = 0;
+    const n = blessArea(world, c.x, c.y, 5.5, { faith: true });
+    if (n > 0) addEffect(world, { type: 'bless', x: c.x, y: c.y, radius: 5.5, dur: 1.4, small: true });
+  }
+  c.thinkTimer -= dt;
+  if (c.thinkTimer <= 0) {
+    c.thinkTimer = 0.5;
+    const t = nearestCreature(world, c.x, c.y, 30, (o) =>
+      o.id !== c.id && (o.kind === 'demon' || o.kind === 'zombie' || o.kind === 'skeleton' || o.kind === 'dragon' || o.kind === 'ufo' || o.kind === 'kraken' || (o.kind === 'human' && o.role === 'murderer'))
+    );
+    if (t) { c.targetId = t.id; c.state = 'fight'; } else { c.targetId = 0; if (c.state !== 'wander') startWander(world, c, null, 10); }
+  }
+  const t = c.targetId ? findCreature(world, c.targetId) : null;
+  if (t && !t.dead) {
+    const d = Math.hypot(t.x - c.x, t.y - c.y);
+    if (d > 7) moveToward(world, c, t.x, t.y, CREATURE_BASE.angel.speed, dt);
+    else {
+      c.moving = false; c.facing = Math.atan2(t.y - c.y, t.x - c.x);
+      if (c.attackCooldown <= 0) {
+        c.attackCooldown = 0.8;
+        shootProjectile(world, c, 'spear', t.x, t.y, { damage: 26, speed: 22, targetId: t.id, color: '#fff3b0' });
+        addEffect(world, { type: 'muzzle', x: c.x, y: c.y, dur: 0.12, color: '#fff3b0' });
+      }
+    }
+    return;
+  }
+  wanderStep(world, c, dt, null);
+}
+
+/* ── 크라켄 — 바다 전용 거대 괴수 ── */
+function stepKraken(world, c, dt) {
+  c.attackCooldown = Math.max(0, c.attackCooldown - dt);
+  c.wingPhase = (c.wingPhase || 0) + dt * 3.2;
+  c.thinkTimer -= dt;
+  if (c.thinkTimer <= 0) {
+    c.thinkTimer = 0.7;
+    // 배 우선, 그다음 해안 근처 생물
+    let bt = null, bd = 40;
+    for (const b of (world.boats || [])) {
+      const d = Math.hypot(b.x - c.x, b.y - c.y);
+      if (d < bd) { bd = d; bt = b; }
+    }
+    const coast = nearestCreature(world, c.x, c.y, 10, (o) => (o.kind === 'human' || o.kind === 'sheep') && !o.dead);
+    if (bt && (!coast || bd < 14)) { c.targetBoatId = bt.id; c.targetId = 0; }
+    else if (coast) { c.targetId = coast.id; c.targetBoatId = 0; }
+    else { c.targetId = 0; c.targetBoatId = 0; if (c.state !== 'wander') startWander(world, c, null, 8); }
+  }
+  // 배 공격
+  if (c.targetBoatId) {
+    const b = (world.boats || []).find((o) => o.id === c.targetBoatId);
+    if (!b) { c.targetBoatId = 0; }
+    else {
+      const d = Math.hypot(b.x - c.x, b.y - c.y);
+      if (d > 2.2) moveToward(world, c, b.x, b.y, CREATURE_BASE.kraken.speed, dt);
+      else {
+        c.moving = false;
+        if (c.attackCooldown <= 0) {
+          c.attackCooldown = 1.5;
+          b.hp -= 40;
+          addEffect(world, { type: 'ring', x: b.x, y: b.y, radius: 2, dur: 0.4, color: '#3fc7d9' });
+          setShake(world, 1.1);
+          emitSfx(world, 'roar');
+        }
+      }
+      return;
+    }
+  }
+  const t = c.targetId ? findCreature(world, c.targetId) : null;
+  if (t && !t.dead) {
+    const d = Math.hypot(t.x - c.x, t.y - c.y);
+    if (d > 3.0) moveToward(world, c, t.x, t.y, CREATURE_BASE.kraken.speed, dt);
+    else {
+      c.moving = false; c.facing = Math.atan2(t.y - c.y, t.x - c.x);
+      if (c.attackCooldown <= 0) {
+        c.attackCooldown = 1.4;
+        addEffect(world, { type: 'ring', x: c.x, y: c.y, radius: 3.2, dur: 0.5, color: '#3fc7d9' });
+        emitSfx(world, 'roar');
+        for (const o of creaturesInRadius(world, c.x, c.y, 3.4)) {
+          if (o.id === c.id || o.dead || o.kind === 'kraken') continue;
+          if (isWaterTile(tileAt(world, Math.floor(o.x), Math.floor(o.y)))) continue;
+          damageCreature(world, o, 24, { sourceId: c.id, cause: 'kraken' });
+        }
+        for (const b of world.buildings.slice()) {
+          if (b.destroyed) continue;
+          if (Math.hypot(b.x - c.x, b.y - c.y) <= 3.4 + b.size * 0.4) damageBuilding(world, b, 30, { cause: 'kraken' });
+        }
+      }
+    }
+    return;
+  }
+  wanderStep(world, c, dt, null);
+}
+
+/* ── UFO — 하늘 비행, 광선 납치·레이저 ── */
+function stepUfo(world, c, dt) {
+  c.beamCooldown = Math.max(0, (c.beamCooldown || 0) - dt);
+  c.wingPhase = (c.wingPhase || 0) + dt * 5;
+  c.thinkTimer -= dt;
+  if (c.thinkTimer <= 0) {
+    c.thinkTimer = 0.6;
+    const t = nearestCreature(world, c.x, c.y, 24, (o) => o.kind === 'human' && !o.dead);
+    if (t) { c.targetId = t.id; c.state = 'hunt'; } else { c.targetId = 0; if (c.state !== 'wander') startWander(world, c, null, 10); }
+  }
+  const t = c.targetId ? findCreature(world, c.targetId) : null;
+  if (t && !t.dead) {
+    const d = Math.hypot(t.x - c.x, t.y - c.y);
+    if (d > 4.5) moveToward(world, c, t.x, t.y, CREATURE_BASE.ufo.speed, dt);
+    else {
+      c.moving = false; c.facing = Math.atan2(t.y - c.y, t.x - c.x);
+      if (c.beamCooldown <= 0) {
+        c.beamCooldown = 3.4;
+        addEffect(world, { type: 'ufoBeam', x: c.x, y: c.y, tx: t.x, ty: t.y, dur: 1.1, ownerId: c.id });
+        addEffect(world, { type: 'lightning', x: t.x, y: t.y, dur: 0.4, seed: Math.floor(nextRandom(world) * 99999) });
+        emitSfx(world, 'meteor');
+        if (t.kind === 'human' && !t.immortal && !(world.laws && world.laws.allImmortal) && chance(world, 0.45)) {
+          // 납치
+          world.abducted = (world.abducted || 0) + 1;
+          addHistory(world, { type: 'event', text: `🛸 UFO가 '${t.name}'을(를) 광선으로 납치했다!`, x: t.x, y: t.y, importance: 'minor' });
+          killCreature(world, t, 'abduct', { absolute: false });
+        } else {
+          damageCreature(world, t, 30, { sourceId: c.id, cause: 'ufo', burn: 1.0 });
+        }
+        for (const b of world.buildings.slice()) {
+          if (!b.destroyed && Math.hypot(b.x - c.x, b.y - c.y) < 4) damageBuilding(world, b, 26, { cause: 'ufo', burn: 1 });
+        }
+      }
+    }
+    return;
+  }
+  wanderStep(world, c, dt, null);
+}
+
 /* ─────────────────────────────────────────────
    메인 스텝
    ───────────────────────────────────────────── */
@@ -1675,8 +2172,40 @@ export function stepCreatures(world, dt) {
   for (let i = 0; i < list.length; i++) {
     const c = list[i];
     if (c.dead) continue;
-    // 지형 변화 안전장치: 이동 불가 타일에 있으면 사망 (드래곤 제외 · 불멸자는 안전한 곳으로 이동)
-    if (c.kind !== 'dragon') {
+    if (c.frozen) continue;              // 시간 정지된 생물
+    if (c.grabbed) continue;             // 신의 손가락에 들려 있음
+    // 던져진 생물: 포물선 이동 후 착지
+    if (c.thrown) {
+      c.throwTimer = (c.throwTimer || 0) - dt;
+      const nx = c.x + (c.throwVx || 0) * dt, ny = c.y + (c.throwVy || 0) * dt;
+      c.x = clamp(nx, 0.5, world.width - 0.5);
+      c.y = clamp(ny, 0.5, world.height - 0.5);
+      c.throwVx *= (1 - dt * 1.4); c.throwVy *= (1 - dt * 1.4);
+      c.animPhase += dt * 16; c.moving = true;
+      if (c.throwTimer <= 0) {
+        c.thrown = false; c.moving = false;
+        const tt = tileAt(world, Math.floor(c.x), Math.floor(c.y));
+        const water = isWaterTile(tt);
+        addEffect(world, { type: 'ring', x: c.x, y: c.y, radius: water ? 2.2 : 1.5, dur: 0.5, color: water ? '#7fd6ff' : '#d8c9a8' });
+        setShake(world, 1.2);
+        emitSfx(world, water ? 'rain' : 'quake');
+        if (water && c.kind !== 'dragon' && c.kind !== 'angel' && c.kind !== 'ufo' && c.kind !== 'kraken') {
+          if (!c.immortal && !(world.laws && world.laws.allImmortal)) { killCreature(world, c, 'drown'); continue; }
+          else { const pos = findWalkableNear(world, c.x, c.y, 14); c.x = pos.x + 0.5; c.y = pos.y + 0.5; }
+        } else if (!water && !(world.laws && world.laws.allImmortal)) {
+          damageCreature(world, c, 22, { cause: 'throw' });
+          if (c.kind === 'human' && !c.dead) addLifeEvent(world, c, '🤏 신의 손에 집혀 하늘을 날아 내동댕이쳐졌다');
+        }
+        for (const o of creaturesInRadius(world, c.x, c.y, 1.4)) {
+          if (o.id === c.id || o.dead) continue;
+          if (!(world.laws && world.laws.allImmortal)) damageCreature(world, o, 10, { cause: 'throw' });
+        }
+        continue;
+      }
+      continue;
+    }
+    // 지형 변화 안전장치: 이동 불가 타일에 있으면 사망 (드래곤·천사·UFO·크라켄 제외 · 불멸자는 안전한 곳으로 이동)
+    if (c.kind !== 'dragon' && c.kind !== 'angel' && c.kind !== 'ufo' && c.kind !== 'kraken') {
       const tt = tileAt(world, Math.floor(c.x), Math.floor(c.y));
       if (!isWalkableTile(tt)) {
         if (c.immortal) {
@@ -1693,6 +2222,12 @@ export function stepCreatures(world, dt) {
     else if (c.kind === 'sheep') stepSheep(world, c, dt);
     else if (c.kind === 'wolf') stepWolf(world, c, dt);
     else if (c.kind === 'dragon') stepDragon(world, c, dt);
+    else if (c.kind === 'skeleton') stepSkeleton(world, c, dt);
+    else if (c.kind === 'demon') stepDemon(world, c, dt);
+    else if (c.kind === 'golem') stepGolem(world, c, dt);
+    else if (c.kind === 'angel') stepAngel(world, c, dt);
+    else if (c.kind === 'kraken') stepKraken(world, c, dt);
+    else if (c.kind === 'ufo') stepUfo(world, c, dt);
   }
 }
 

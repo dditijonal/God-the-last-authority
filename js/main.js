@@ -17,8 +17,10 @@ import {
 } from './sim/creatures.js';
 import {
   kingdomById, revolution, techUp, worldWar, declareWar, setRelation,
-  nearestKingdomTo, getKingdomSummary, ensureRivalKingdom, ensureKing
+  nearestKingdomTo, getKingdomSummary, ensureRivalKingdom, ensureKing,
+  makePeace, makeAlliance
 } from './sim/kingdoms.js';
+import { addEffect } from './sim/events.js';
 import {
   enterPossession, exitPossession, setPlayerMove, performPlayerAction, getJobAction, canPossess
 } from './sim/playerMode.js';
@@ -34,6 +36,13 @@ import { Inspector } from './ui/inspector.js';
 import { ChatBar } from './ui/chatBar.js';
 import { GuideModal } from './ui/guideModal.js';
 import { Hud } from './ui/hud.js';
+import { CodexModal } from './ui/codexModal.js';
+import { DiplomacyModal } from './ui/diplomacyModal.js';
+import {
+  applyScale, cloneCreature, purifyAll, smiteMonsters, goldenAgeAll, convertFaction,
+  takeSnapshot, rewindSnapshot, toggleLaw, grabCreature, throwCreature, getSnapshots, ensureLaws
+} from './sim/divine.js';
+import { runPower100, runLifeEvent, POWERS100, LIFE_EVENTS } from './compat/run.js';
 
 const byId = (id) => document.getElementById(id);
 
@@ -48,6 +57,8 @@ const app = {
   chatBar: null,
   guide: null,
   hud: null,
+  codex: null,
+  diplomacy: null,
   ui: {},
   state: {
     mode: 'select',          // 'select' | 'brush'
@@ -67,7 +78,8 @@ const app = {
     saveAcc: 0,
     brushCursor: { visible: false, x: 0, y: 0, radius: 4, emoji: '', picking: false },
     joystick: { active: false, pointerId: null, dx: 0, dy: 0 },
-    possJobLabel: ''
+    possJobLabel: '',
+    grabbedId: 0, grabTrail: []
   }
 };
 
@@ -101,7 +113,7 @@ function refreshInspector() {
    ───────────────────────────────────────────── */
 function anyModalOpen() {
   const u = app.ui;
-  return ['guideModal', 'chronicleModal', 'mapModal'].some((k) => u[k] && !u[k].classList.contains('hidden'));
+  return ['guideModal', 'chronicleModal', 'mapModal', 'codexModal', 'diplomacyModal'].some((k) => u[k] && !u[k].classList.contains('hidden'));
 }
 function updateBackdrop() {
   if (!app.ui.backdrop) return;
@@ -110,6 +122,8 @@ function updateBackdrop() {
 function closeAllModals() {
   if (app.guide) app.guide.close();
   if (app.hud) { app.hud.closeChronicle(); app.hud.closeMap(); }
+  if (app.codex) app.codex.close();
+  if (app.diplomacy) app.diplomacy.close();
   updateBackdrop();
 }
 
@@ -224,7 +238,7 @@ function applyBrushAt(worldX, worldY, isStart) {
   if (!def || def.mode === 'diplomacy') return;
   if (def.drag === false && !isStart) return;
   const now = performance.now();
-  if (now - st.lastBrushTime < (def.cd || 100)) return;
+  if (st.lastBrushTime > 0 && now - st.lastBrushTime < (def.cd || 100)) return;
   st.lastBrushTime = now;
   const radius = BRUSH_SIZES[st.size].radius;
   const res = applyBrush(app.world, def.id, worldX, worldY, { radius, size: st.size });
@@ -290,13 +304,38 @@ function setupPossessionUI() {
       `<button class="poss-btn" data-action="poss-exercise">🏃 운동</button>` +
       `<button class="poss-btn" data-action="poss-talk">💬 대화</button>` +
       `<button class="poss-btn" data-action="poss-rob">🕶 강도</button>` +
-      `<button class="poss-btn gun" data-action="poss-gun">🔫 총/공격</button>` +
+      `<button class="poss-btn gun" data-action="poss-gun">${weaponLabel(world)}</button>` +
+      `<button class="poss-btn weapon" data-action="poss-weapon">🔄 무기 교체</button>` +
+      `<button class="poss-btn companion" data-action="poss-companion">👥 동료</button>` +
       `<button class="poss-btn" data-action="poss-marry">💍 결혼·출산</button>` +
       `<button class="poss-btn job" data-action="poss-job">${label}</button>` +
       `<button class="poss-btn exit" data-action="poss-exit">✝ 신의 시점</button>`;
   }
   if (app.ui.possession) app.ui.possession.classList.remove('hidden');
   document.body.classList.add('possessing');
+}
+
+function weaponLabel(world) {
+  const w = world.player && world.player.weapon ? world.player.weapon : 'gun';
+  const names = { fist: '👊 맨손', sword: '🗡️ 철검', gun: '🔫 총', staff: '🪄 마법지팡이' };
+  return names[w] || '🔫 총/공격';
+}
+
+function updatePossWeaponLabel() {
+  const world = app.world;
+  if (!world.player || !world.player.active) return;
+  const btn = document.querySelector('[data-action="poss-gun"]');
+  if (btn) {
+    const l = weaponLabel(world);
+    if (btn.textContent !== l) btn.textContent = l;
+  }
+  const hint = app.ui.possHint;
+  if (hint) {
+    const c = findCreature(world, world.player.creatureId);
+    const comp = c ? world.creatures.filter((o) => o.kind === 'human' && o.companionOf === c.id && !o.dead).length : 0;
+    const txt = c ? `🎮 ${c.name} · Lv.${c.level || 1} ${c.title || '시민'} (XP ${Math.round(c.xp || 0)}) · ${weaponLabel(world)} · 👥 동료 ${comp}/3 — 조이스틱/WASD · F 공격 · R 무기` : '';
+    if (hint.textContent !== txt) hint.textContent = txt;
+  }
 }
 
 function teardownPossessionUI() {
@@ -407,6 +446,7 @@ function initialFocus(world) {
 
 function afterRegenerate() {
   const world = app.world;
+  ensureLaws(world);
   const f = initialFocus(world);
   app.camera.fitWorld(world, f.x, f.y);
   clearSelection();
@@ -537,7 +577,7 @@ function registerActions() {
 
   action('select-tool', () => { setModeSelect(); app.audio.play('click'); });
   action('brush-tab', (ds) => { app.toolbar.setCategory(ds.cat); app.audio.play('click'); });
-  action('brush-pick', (ds) => { pickBrush(ds.brush); });
+  action('brush-pick', (ds) => { pickBrush(ds.brush); app.state.lastBrushTime = 0; });
   action('size-btn', (ds) => { setSize(ds.size); });
 
   action('guide-tab', (ds) => { app.guide.setTab(ds.tab); app.audio.play('click'); });
@@ -705,7 +745,198 @@ function registerActions() {
   action('poss-gun', () => runPossAction('gun'));
   action('poss-marry', () => runPossAction('marry'));
   action('poss-job', () => runPossAction('job'));
+  action('poss-weapon', () => runPossAction('weapon'));
+  action('poss-companion', () => runPossAction('recruit'));
   action('poss-exit', () => exitPossess());
+
+  /* ── ✨ 신의 도감 (권능 100 · 사건 240 · 법칙) ── */
+  action('open-codex', (ds) => {
+    app.audio.play('click');
+    app.codex.open(app.world, ds && ds.tab ? ds.tab : undefined);
+    updateBackdrop();
+  });
+  action('codex-tab', (ds) => { app.codex.setTab(ds.tab); app.audio.play('click'); });
+  action('codex-cat', (ds) => { app.codex.setCat(ds.cat); app.audio.play('click'); });
+
+  action('codex-power', (ds) => {
+    const n = Number(ds.n);
+    const target = targetForPower(app.world);
+    const res = runPower100(app.world, n, target, null);
+    afterPowerUI(res);
+  });
+
+  action('codex-event', (ds) => {
+    const id = Number(ds.id);
+    const sel = app.state.selection && app.state.selection.type ? app.state.selection : null;
+    const res = runLifeEvent(app.world, id, sel);
+    afterPowerUI(res);
+  });
+
+  action('codex-law', (ds) => {
+    const r = toggleLaw(app.world, ds.law);
+    toast(r.message, 2200);
+    app.audio.play('click');
+    app.codex.render();
+  });
+
+  action('codex-random', () => {
+    if (app.codex.tab === 'events') {
+      const ev = LIFE_EVENTS[Math.floor(Math.random() * LIFE_EVENTS.length)];
+      const sel = app.state.selection && app.state.selection.type ? app.state.selection : null;
+      afterPowerUI(runLifeEvent(app.world, ev.id, sel));
+    } else if (app.codex.tab === 'laws') {
+      const laws = app.world.laws || {};
+      const keys = Object.keys(laws);
+      const id = keys[Math.floor(Math.random() * keys.length)];
+      const r = toggleLaw(app.world, id);
+      toast(r.message, 2200);
+      app.codex.render();
+    } else {
+      const p = POWERS100[Math.floor(Math.random() * POWERS100.length)];
+      afterPowerUI(runPower100(app.world, p.n, targetForPower(app.world), null));
+    }
+    app.audio.play('chime');
+  });
+
+  /* ── 🏳 외교 모달 ── */
+  action('open-diplomacy', () => {
+    app.audio.play('click');
+    app.diplomacy.open(app.world);
+    updateBackdrop();
+  });
+  action('dip-act', (ds) => {
+    const a = Number(ds.a), b = Number(ds.b), act = ds.act;
+    const r = act === 'war' ? declareWar(app.world, a, b) : act === 'peace' ? makePeace(app.world, a, b, { force: true }) : makeAlliance(app.world, a, b);
+    if (act === 'war') toast(r.ok ? `⚔️ ${r.a.name}이(가) ${r.b.name}에 전쟁을 선포했다!` : (r.reason === 'law' ? '🕊️ 전쟁 금지 법칙이 켜져 있어요!' : '⚔️ 이미 전쟁 중이에요.'), 2200);
+    else if (act === 'peace') toast(r.ok ? `🕊️ ${r.a.name}와(과) ${r.b.name}이(가) 평화 협정을 맺었다!` : '🕊️ 평화 협정 실패', 2200);
+    else toast(r.ok ? `🤝 ${r.a.name}와(과) ${r.b.name}이(가) 동맹을 맺었다!` : '🤝 동맹 실패', 2200);
+    app.audio.play(act === 'war' ? 'thunder' : 'chime');
+    updateStats(app.world);
+    app.diplomacy.render(app.world);
+  });
+  action('dip-rev', (ds) => {
+    const k = kingdomById(app.world, Number(ds.a));
+    if (!k) return;
+    const r = revolution(app.world, k);
+    if (r) toast(`✊ ${k.name} 혁명! ${r.government} → 새 지도자 '${r.newKing ? r.newKing.name : '없음'}'`, 2400);
+    updateStats(app.world);
+    app.diplomacy.render(app.world);
+  });
+  action('dip-focus', (ds) => {
+    const k = kingdomById(app.world, Number(ds.a));
+    if (!k) return;
+    focusAt(k.capitalX + 0.5, k.capitalY + 0.5);
+    closeAllModals();
+    toast(`🎯 ${k.name} 수도로 이동`, 1400);
+  });
+  action('dip-tech', (ds) => {
+    const k = kingdomById(app.world, Number(ds.a));
+    if (!k) return;
+    const era = techUp(app.world, k, true);
+    toast(`🏛️ ${k.name} → ${era} (Lv.${k.techLevel})`, 2200);
+    app.diplomacy.render(app.world);
+  });
+
+  /* ── ✏️ 이름 변경 (인스펙터 인라인 입력) ── */
+  action('insp-rename-open', () => {
+    app.inspector.editing = true; app.inspector.editKind = 'creature';
+    refreshInspectorNow();
+    const inp = document.querySelector('#insp-rename-input');
+    if (inp) { inp.focus(); inp.select(); }
+    bindRenameInput(inp, () => ACTIONS['insp-rename-save'](), () => ACTIONS['insp-rename-cancel']());
+  });
+  action('insp-rename-cancel', () => { app.inspector.editing = false; refreshInspectorNow(); });
+  action('insp-rename-save', () => {
+    const inp = document.querySelector('#insp-rename-input');
+    const c = selectedCreature();
+    if (!inp || !c) { app.inspector.editing = false; refreshInspectorNow(); return; }
+    const name = String(inp.value || '').replace(/\s+/g, ' ').trim().slice(0, 24);
+    if (!name) { toast('✏️ 이름이 비어 있어요 (1~24자)', 1800); return; }
+    renameCreature(app.world, c, name);
+    app.inspector.editing = false;
+    refreshInspectorNow();
+  });
+  action('kinsp-rename-open', () => {
+    app.inspector.editing = true; app.inspector.editKind = 'kingdom';
+    refreshInspectorNow();
+    const inp = document.querySelector('#kinsp-rename-input');
+    if (inp) { inp.focus(); inp.select(); }
+    bindRenameInput(inp, () => ACTIONS['kinsp-rename-save'](), () => ACTIONS['kinsp-rename-cancel']());
+  });
+  action('kinsp-rename-cancel', () => { app.inspector.editing = false; refreshInspectorNow(); });
+  action('kinsp-rename-save', () => {
+    const inp = document.querySelector('#kinsp-rename-input');
+    const k = selectedKingdom();
+    if (!inp || !k) { app.inspector.editing = false; refreshInspectorNow(); return; }
+    const name = String(inp.value || '').replace(/\s+/g, ' ').trim().slice(0, 24);
+    if (!name) { toast('✏️ 왕국 이름이 비어 있어요 (1~24자)', 1800); return; }
+    renameKingdom(app.world, k, name);
+    app.inspector.editing = false;
+    refreshInspectorNow();
+  });
+
+  action('insp-convert', () => {
+    const c = selectedCreature();
+    if (!c) return;
+    const r = convertFaction(app.world, c);
+    toast(r.message, 2000);
+    if (r.ok) app.audio.play('chime');
+    updateStats(app.world);
+    refreshInspectorNow();
+  });
+}
+
+/* 인스펙터 이름 입력: Enter=저장, Esc=취소 */
+function bindRenameInput(inp, onSave, onCancel) {
+  if (!inp) return;
+  inp.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') { e.preventDefault(); onSave(); }
+    else if (e.key === 'Escape') { e.preventDefault(); onCancel(); }
+  });
+}
+
+function refreshInspectorNow() {
+  if (!app.inspector) return;
+  if (app.state.selection.type === 'creature') app.inspector.showCreature(app.world, app.state.selection.id, { quiet: true });
+  else if (app.state.selection.type === 'kingdom') app.inspector.showKingdom(app.world, app.state.selection.id, { quiet: true });
+}
+
+function renameCreature(world, c, name) {
+  const old = c.name;
+  c.name = name;
+  addLifeEvent(world, c, `✏️ 이름이 '${old}'에서 '${name}'(으)로 바뀌었다`);
+  addHistory(world, { type: 'event', text: `✏️ '${old}'의 이름이 '${name}'(으)로 바뀌었다`, x: c.x, y: c.y, importance: 'minor' });
+  addEffect(world, { type: 'ring', x: c.x, y: c.y, radius: 1.6, dur: 0.6, color: '#ffd75e' });
+  toast(`✏️ '${old}' → '${name}' 이름을 바꿨다!`, 1900);
+  app.audio.play('chime');
+  if (world.player && world.player.active && world.player.creatureId === c.id) updatePossWeaponLabel();
+}
+
+function renameKingdom(world, k, name) {
+  const old = k.name;
+  k.name = name;
+  addHistory(world, { type: 'kingdom', text: `✏️ 왕국 '${old}'의 이름이 '${name}'(으)로 바뀌었다`, x: k.capitalX, y: k.capitalY, importance: 'minor' });
+  addEffect(world, { type: 'ring', x: k.capitalX + 0.5, y: k.capitalY + 0.5, radius: 4, dur: 0.8, color: k.color });
+  toast(`✏️ 왕국 '${old}' → '${name}'`, 1900);
+  app.audio.play('chime');
+}
+
+function targetForPower(world) {
+  const sel = app.state.selection;
+  if (sel && sel.type === 'creature' && sel.id) return { kind: 'human', id: sel.id };
+  if (sel && sel.type === 'kingdom' && sel.id) return { kind: 'country', id: sel.id };
+  return null;
+}
+
+function afterPowerUI(res) {
+  if (res && res.message) toast(res.message, 2600);
+  app.audio.play(res && res.ok ? 'chime' : 'click');
+  updateStats(app.world);
+  if (res && res.openHistory) { app.hud.openChronicle(app.world); updateBackdrop(); }
+  if (app.world.breaking) app.hud.setBreaking(app.world.breaking);
+  refreshInspector();
+  if (app.codex && !app.ui.codexModal.classList.contains('hidden')) app.codex.lastWorld = app.world;
 }
 
 function selectedCreature() {
@@ -735,6 +966,21 @@ function bindInput() {
     }
     if (st.mode === 'brush' && st.brushId) {
       const def = BRUSH_BY_ID[st.brushId];
+      if (def && def.id === 'grab') {
+        // 🤏 손가락으로 생물 집어 올리기
+        const wp = app.camera.screenToWorld(pos.x, pos.y);
+        const c = nearestCreature(app.world, wp.x, wp.y, Math.max(2.4, 26 / app.camera.zoom), (o) => !o.dead);
+        if (c) {
+          st.grabbedId = c.id;
+          grabCreature(app.world, c);
+          st.grabTrail = [{ x: wp.x, y: wp.y, t: performance.now() }];
+          app.audio.play('pop');
+          toast(`🤏 '${c.name}'을(를) 집었다! 떼는 방향으로 던져 보세요`, 1500);
+          return;
+        }
+        toast('🤏 집을 생물이 없어요', 1200);
+        return;
+      }
       if (def && def.mode !== 'diplomacy') {
         st.painting = true;
         const wp = app.camera.screenToWorld(pos.x, pos.y);
@@ -750,6 +996,19 @@ function bindInput() {
   input.on('move', (pos, delta, moved) => {
     st.lastPointer = { x: pos.x, y: pos.y, inside: true };
     if (app.world.player.active) return;
+    if (st.grabbedId) {
+      const c = findCreature(app.world, st.grabbedId);
+      const wp = app.camera.screenToWorld(pos.x, pos.y);
+      if (c && !c.dead) {
+        c.x = Math.max(0.5, Math.min(app.world.width - 0.5, wp.x));
+        c.y = Math.max(0.5, Math.min(app.world.height - 0.5, wp.y));
+        c.animPhase += 0.5; c.moving = true;
+        st.grabTrail.push({ x: wp.x, y: wp.y, t: performance.now() });
+        if (st.grabTrail.length > 8) st.grabTrail.shift();
+      } else { st.grabbedId = 0; }
+      updateBrushCursor();
+      return;
+    }
     if (st.painting && st.brushId) {
       const wp = app.camera.screenToWorld(pos.x, pos.y);
       applyBrushAt(wp.x, wp.y, false);
@@ -766,6 +1025,25 @@ function bindInput() {
   });
 
   input.on('up', (pos, info) => {
+    if (st.grabbedId) {
+      const c = findCreature(app.world, st.grabbedId);
+      st.grabbedId = 0;
+      if (c && !c.dead) {
+        // 최근 궤적에서 던지는 속도 계산 (타일/초)
+        const trail = st.grabTrail || [];
+        let vx = 0, vy = 0;
+        if (trail.length >= 2) {
+          const a = trail[0], b = trail[trail.length - 1];
+          const dt = Math.max(0.016, (b.t - a.t) / 1000);
+          vx = ((b.x - a.x) / dt) * 0.75;
+          vy = ((b.y - a.y) / dt) * 0.75;
+        }
+        const r = throwCreature(app.world, c, vx, vy);
+        if (r) toast(`🤏 '${c.name}'을(를) ${Math.round(Math.hypot(vx, vy))}의 힘으로 던졌다!`, 1400);
+      }
+      st.grabTrail = [];
+      return;
+    }
     if (st.painting) {
       st.painting = false;
       return;
@@ -830,6 +1108,10 @@ function bindInput() {
     if (key === '0') { setSpeed(app.world, 0); return; }
     if (key === 'f') {
       if (app.world.player.active) runPossAction('gun');
+      return;
+    }
+    if (key === 'r') {
+      if (app.world.player.active) runPossAction('weapon');
       return;
     }
   });
@@ -967,6 +1249,7 @@ function frame(now) {
     if (world.breaking) app.hud.setBreaking(world.breaking);
     app.inspector.refresh(world, now);
     updatePossessionJobLabel();
+    updatePossWeaponLabel();
   }
 
   // 자동 저장
@@ -1004,6 +1287,8 @@ async function boot() {
     guideModal: byId('guide-modal'),
     chronicleModal: byId('chronicle-modal'),
     mapModal: byId('map-modal'),
+    codexModal: byId('codex-modal'),
+    diplomacyModal: byId('diplomacy-modal'),
     breaking: byId('breaking-news')
   };
 
@@ -1015,6 +1300,8 @@ async function boot() {
   app.inspector = new Inspector(app.ui.inspector);
   app.chatBar = new ChatBar({ formEl: app.ui.chatBar, inputEl: app.ui.chatInput, logEl: app.ui.chatLog });
   app.guide = new GuideModal(app.ui.guideModal);
+  app.codex = new CodexModal(app.ui.codexModal);
+  app.diplomacy = new DiplomacyModal(app.ui.diplomacyModal);
   app.hud = new Hud({
     year: byId('badge-year'),
     population: byId('badge-pop'),
@@ -1037,6 +1324,9 @@ async function boot() {
     } catch (e) { world = null; }
   }
   if (!world) world = createWorld({ preset: 'archipelago' });
+  ensureLaws(world);
+  world.boats = world.boats || [];
+  world.graveyard = world.graveyard || [];
   app.world = world;
 
   // 카메라 초기 위치
@@ -1065,13 +1355,21 @@ async function boot() {
     const ctx = {
       at: { x: center.x, y: center.y },
       focus: (x, y) => focusAt(x, y),
-      onRegenerate: () => afterRegenerate()
+      onRegenerate: () => afterRegenerate(),
+      selection: app.state.selection,
+      selectedId: app.state.selection && app.state.selection.type === 'creature' ? app.state.selection.id : 0
     };
     const res = executeCommand(app.world, text, ctx);
     app.chatBar.addGod(res.reply, res.ok ? null : res.suggestions);
     updateStats(app.world);
     if (app.world.breaking) app.hud.setBreaking(app.world.breaking);
     refreshInspector();
+    // 이름 변경·이름표 즉시 반영
+    if (app.state.selection && app.state.selection.type) refreshInspectorNow();
+    if (res && res.results) {
+      const opened = res.results.find((r) => r && r.result && r.result.openHistory);
+      if (opened) { app.hud.openChronicle(app.world); updateBackdrop(); }
+    }
   };
 
   // 새 맵·초기화 후 카메라 재조정 등록
@@ -1106,7 +1404,7 @@ async function boot() {
 
   // 첫 방문 : 10초 시작법을 살짝 안내 (가이드 자동 열지 않음 — 배너 토스트만)
   setTimeout(() => {
-    toast('👑 GOD v3.0 — 아래 브러시로 칠하고, 주민을 탭해 보세요! (? 가이드)', 4200);
+    toast('👑 GOD v3.1 — ✨ 도감(권능 100·사건 240·법칙) · 🏳 외교 · ⚡ 절대권능이 추가됐어요!', 4600);
   }, 600);
 
   // 디버그/점검용 핸들

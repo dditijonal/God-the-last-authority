@@ -8,6 +8,7 @@ import {
 import { updateStats } from './world.js';
 import { rebuildCreatureIndex } from './creatures.js';
 import { rebuildKingdomIndexes } from './kingdoms.js';
+import { autoLifeEventTick } from '../compat/run.js';
 
 /* ── base64 typed array helpers ── */
 function bytesToB64(bytes) {
@@ -62,6 +63,11 @@ export function serializeWorld(world) {
     speed: world.speed,
     lastSpeed: world.lastSpeed,
     weather: { type: world.weather?.type || 'clear', remaining: world.weather?.remaining || 0 },
+    laws: world.laws || null,
+    noNight: !!world.noNight,
+    boats: (world.boats || []).map(cleanEntity),
+    graveyard: (world.graveyard || []).map(cleanEntity),
+    v2state: world.v2state ? cleanEntity(world.v2state) : null,
     nextId: world.nextId,
     arrays: {
       tiles: encodeTyped(world.tiles),
@@ -90,7 +96,7 @@ export function serializeWorld(world) {
       acid: world._acidTick || 0,
       stats: world._statsTick || 0
     },
-    player: { active: false, creatureId: 0, moveX: 0, moveY: 0, attackCooldown: 0 }
+    player: { active: false, creatureId: 0, moveX: 0, moveY: 0, attackCooldown: 0, weapon: 'gun' }
   };
 }
 
@@ -147,6 +153,11 @@ export function deserializeWorld(data) {
     speed: data.speed > 0 ? data.speed : 1,
     lastSpeed: data.lastSpeed > 0 ? data.lastSpeed : 1,
     weather: data.weather || { type: 'clear', remaining: 0 },
+    laws: data.laws ? { ...data.laws } : undefined,
+    noNight: !!data.noNight,
+    boats: data.boats || [],
+    graveyard: (data.graveyard || []).map((g) => ({ ...g })),
+    v2state: data.v2state ? JSON.parse(JSON.stringify(data.v2state)) : null,
     nextId: data.nextId || 1,
     tiles: decodeTyped(arrays.tiles, Uint8Array, n),
     variant: decodeTyped(arrays.variant, Uint8Array, n),
@@ -167,7 +178,7 @@ export function deserializeWorld(data) {
     breaking: data.breaking || null,
     sfxQueue: [],
     shake: 0,
-    player: { active: false, creatureId: 0, moveX: 0, moveY: 0, attackCooldown: 0 },
+    player: { active: false, creatureId: 0, moveX: 0, moveY: 0, attackCooldown: 0, weapon: 'gun' },
     dirtyTiles: new Set(),
     dirtyTerritory: new Set(),
     terrainEpoch: 0,
@@ -181,6 +192,7 @@ export function deserializeWorld(data) {
   world._weatherTick = t.weather || 0;
   world._acidTick = t.acid || 0;
   world._statsTick = t.stats || 0;
+  world._lifeEventTick = autoLifeEventTick;
   rebuildCreatureIndex(world);
   rebuildKingdomIndexes(world);
   updateStats(world);

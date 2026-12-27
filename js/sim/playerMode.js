@@ -3,15 +3,17 @@
  * 이동: world.player.moveX/moveY (조이스틱·WASD)
  * 생활 액션: 일하기 · 운동 · 대화 · 강도 · 총/공격 · 결혼·출산 · 직업 전용 · 신의 시점 복귀
  */
-import { TILE, WAR_THRESHOLD, JOB_LABELS, isWalkableTile } from '../config/constants.js';
+import { TILE, WAR_THRESHOLD, JOB_LABELS, isWalkableTile, RPG_WEAPONS } from '../config/constants.js';
 import { randInt, rand, chance, clamp, dist } from './rng.js';
 import { tileAt, setTile, inBounds } from './terrain.js';
 import { addHistory } from './history.js';
 import { emitSfx, addEffect } from './events.js';
 import {
   findCreature, canStand, nearestCreature, creaturesInRadius, shootProjectile,
-  damageCreature, addLifeEvent, marryCreatures, giveBirth, blessArea
+  damageCreature, addLifeEvent, marryCreatures, giveBirth, blessArea,
+  grantXp, attackMul, isHostileMonster
 } from './creatures.js';
+import { strikeLightning } from './disasters.js';
 import { kingdomById, addTechProgress, completeBuilding, findBuilding } from './kingdoms.js';
 
 export function canPossess(c) {
@@ -21,7 +23,8 @@ export function canPossess(c) {
 export function enterPossession(world, creatureId) {
   const c = findCreature(world, creatureId);
   if (!canPossess(c)) return { ok: false, message: '인간 주민에게만 빙의할 수 있어요.' };
-  if (!world.player) world.player = { active: false, creatureId: 0, moveX: 0, moveY: 0, attackCooldown: 0 };
+  if (!world.player) world.player = { active: false, creatureId: 0, moveX: 0, moveY: 0, attackCooldown: 0, weapon: 'gun' };
+  if (!world.player.weapon) world.player.weapon = 'gun';
   world.player.active = true;
   world.player.creatureId = c.id;
   world.player.moveX = 0;
@@ -121,7 +124,7 @@ export function findPlayerHostile(world, c, radius = 14) {
   const k = c.kingdomId ? kingdomById(world, c.kingdomId) : null;
   return nearestCreature(world, c.x, c.y, radius, (o) => {
     if (o.id === c.id || o.dead) return false;
-    if (o.kind === 'zombie' || o.kind === 'dragon' || o.kind === 'wolf') return true;
+    if (isHostileMonster(o)) return true;
     if (o.kind === 'human' && o.role === 'murderer') return true;
     if (o.kind === 'human' && k && o.kingdomId && (k.relations[o.kingdomId] ?? 0) <= WAR_THRESHOLD) return true;
     return false;
@@ -184,7 +187,8 @@ export function performPlayerAction(world, action) {
         msg = '💼 열심히 일했다 (+3G)';
       }
       emitSfx(world, 'click2');
-      return { ok: true, message: msg };
+      const lvW = grantXp(world, c, 15, 'work');
+      return { ok: true, leveled: lvW, message: `${msg} · XP +15${lvW ? ' ⭐ 레벨업!' : ''} (Lv.${c.level || 1} ${c.title || '시민'})` };
     }
 
     case 'exercise': {
@@ -193,7 +197,8 @@ export function performPlayerAction(world, action) {
       addLifeEvent(world, c, '🏃 운동으로 건강해졌다');
       addEffect(world, { type: 'ring', x: c.x, y: c.y, radius: 1.3, dur: 0.5, color: '#7dff6b' });
       emitSfx(world, 'click');
-      return { ok: true, message: '🏃 운동! 체력 +18, 기분 +6' };
+      const lv = grantXp(world, c, 20, 'exercise');
+      return { ok: true, leveled: lv, message: `🏃 운동! 체력 +18, 기분 +6, XP +20 (Lv.${c.level || 1} ${c.title || '시민'})${lv ? ' ⭐ 레벨업!' : ''}` };
     }
 
     case 'talk': {
@@ -207,7 +212,8 @@ export function performPlayerAction(world, action) {
       addLifeEvent(world, target, `💬 ${c.name}와(과) 대화를 나눴다`);
       addEffect(world, { type: 'hearts', x: (c.x + target.x) / 2, y: (c.y + target.y) / 2, dur: 0.9 });
       emitSfx(world, 'click');
-      return { ok: true, message: `💬 ${target.name}와(과) 이야기를 나눴다 (우정 ↑)` };
+      grantXp(world, c, 5, 'talk');
+      return { ok: true, message: `💬 ${target.name}와(과) 이야기를 나눴다 (우정 ↑, XP +5)` };
     }
 
     case 'rob': {
@@ -230,13 +236,15 @@ export function performPlayerAction(world, action) {
           x: target.x, y: target.y, importance: 'minor'
         });
       }
-      return { ok: true, message: `🕶 ${target.name}에게서 ${steal}G를 훔쳤다!` };
+      grantXp(world, c, 10, 'rob');
+      return { ok: true, message: `🕶 ${target.name}에게서 ${steal}G를 훔쳤다! (XP +10)` };
     }
 
     case 'gun':
     case 'attack': {
+      const wdef = RPG_WEAPONS[pl.weapon || 'gun'] || RPG_WEAPONS.gun;
       if ((pl.attackCooldown || 0) > 0) return { ok: false, silent: true, message: '' };
-      pl.attackCooldown = 0.34;
+      pl.attackCooldown = wdef.cooldown;
       const target = findPlayerHostile(world, c, 14);
       let angle = c.facing;
       if (target) angle = Math.atan2(target.y - c.y, target.x - c.x);
@@ -244,20 +252,79 @@ export function performPlayerAction(world, action) {
       c.recoil = 0.22;
       const mx = c.x + Math.cos(angle) * 1.0;
       const my = c.y + Math.sin(angle) * 1.0;
-      shootProjectile(world, c, 'bullet', c.x + Math.cos(angle) * 8, c.y + Math.sin(angle) * 8, {
-        damage: 45, speed: 48, life: 0.8, color: '#ffe28a'
-      });
-      // shootProjectile 은 방향만 필요하므로 위치 보정
-      const p = world.projectiles[world.projectiles.length - 1];
-      if (p) { p.x = mx; p.y = my; }
-      addEffect(world, { type: 'muzzle', x: mx, y: my - 0.12, angle, dur: 0.09, color: '#ffe28a' });
-      emitSfx(world, 'gun');
-      addLifeEvent(world, c, '🔫 총을 발사했다', 0.12);
-      const label = target ? (target.kind === 'human' ? (target.role === 'murderer' ? '살인마' : '적') : target.kind === 'dragon' ? '드래곤' : target.kind === 'zombie' ? '좀비' : '늑대') : null;
+      const mul = attackMul(c);
+      const tkName = (o) => o.kind === 'human' ? (o.role === 'murderer' ? '살인마' : '적') : (o.name || o.kind);
+      if (wdef.id === 'gun') {
+        shootProjectile(world, c, 'bullet', c.x + Math.cos(angle) * 8, c.y + Math.sin(angle) * 8, { damage: wdef.damage * mul, speed: wdef.speed, life: 0.8, color: '#ffe28a' });
+        const p = world.projectiles[world.projectiles.length - 1];
+        if (p) { p.x = mx; p.y = my; }
+        addEffect(world, { type: 'muzzle', x: mx, y: my - 0.12, angle, dur: 0.09, color: '#ffe28a' });
+        emitSfx(world, 'gun');
+      } else if (wdef.id === 'staff') {
+        // 마법지팡이: 광역 불꽃·번개탄
+        const lx = c.x + Math.cos(angle) * 6, ly = c.y + Math.sin(angle) * 6;
+        addEffect(world, { type: 'explosion', x: lx, y: ly, radius: wdef.aoe, dur: 0.5, color: '#b48cff' });
+        addEffect(world, { type: 'ring', x: lx, y: ly, radius: wdef.aoe, dur: 0.5, color: '#8fd3ff' });
+        strikeLightning(world, lx, ly, { radius: 1.6 });
+        for (const o of creaturesInRadius(world, lx, ly, wdef.aoe)) {
+          if (o.id === c.id || o.dead || o.kind === 'human' && o.kingdomId === c.kingdomId && o.role !== 'murderer' && o.companionOf !== c.id) continue;
+          if (o.kind === 'human' && o.role !== 'murderer') continue;
+          damageCreature(world, o, wdef.damage * mul, { sourceId: c.id, cause: 'staff', burn: 0.6 });
+        }
+        shootProjectile(world, c, 'spear', lx, ly, { damage: wdef.damage * mul, speed: 26, color: '#c9a0ff' });
+        emitSfx(world, 'meteor');
+      } else {
+        // 근접 (철검 / 맨손)
+        const range = wdef.range || 1.3;
+        const hit = nearestCreature(world, c.x + Math.cos(angle) * range * 0.6, c.y + Math.sin(angle) * range * 0.6, range, (o) => o.id !== c.id && !o.dead && (isHostileMonster(o) || (o.kind === 'human' && o.role === 'murderer')));
+        if (hit) damageCreature(world, hit, wdef.damage * mul, { sourceId: c.id, cause: 'weapon' });
+        addEffect(world, { type: 'slash', x: c.x + Math.cos(angle) * range * 0.5, y: c.y + Math.sin(angle) * range * 0.5, angle, dur: 0.18, color: wdef.id === 'fist' ? '#ffe9c0' : '#d6e6ff' });
+        emitSfx(world, wdef.id === 'sword' ? 'sword' : 'click');
+      }
+      addLifeEvent(world, c, `${wdef.emoji} ${wdef.name}으로 공격했다`, 0.1);
+      const label = target ? tkName(target) : null;
       return {
         ok: true, fired: true, targetId: target ? target.id : 0,
-        message: target ? `🔫 ${label}에게 총을 쐈다!` : '🔫 앞으로 총을 쐈다'
+        message: target ? `${wdef.emoji} ${wdef.name}으로 ${label}에게 공격!` : `${wdef.emoji} ${wdef.name}을(를) 휘둘렀다`
       };
+    }
+
+    case 'weapon': {
+      const order = ['fist', 'sword', 'gun', 'staff'];
+      const cur = order.indexOf(pl.weapon || 'gun');
+      const nextId = order[(cur + 1) % order.length];
+      pl.weapon = nextId;
+      const wdef = RPG_WEAPONS[nextId];
+      addLifeEvent(world, c, `${wdef.emoji} 무기를 ${wdef.name}(으)로 바꿨다`);
+      emitSfx(world, 'click');
+      return { ok: true, weapon: nextId, message: `${wdef.emoji} 무기 교체 → ${wdef.name} (공격력 ${wdef.damage})` };
+    }
+    case 'setWeapon': {
+      const id = action && action.weaponId ? action.weaponId : 'gun';
+      if (!RPG_WEAPONS[id]) return { ok: false, message: '알 수 없는 무기' };
+      pl.weapon = id;
+      const wdef = RPG_WEAPONS[id];
+      emitSfx(world, 'click');
+      return { ok: true, weapon: id, message: `${wdef.emoji} 무기 장착 → ${wdef.name} (공격력 ${wdef.damage})` };
+    }
+
+    case 'recruit': {
+      const allies = creaturesInRadius(world, c.x, c.y, 7).filter((o) => o.id !== c.id && o.kind === 'human' && !o.dead && o.role !== 'murderer' && o.companionOf !== c.id && (!c.kingdomId || o.kingdomId === c.kingdomId) && o.job !== 'child');
+      const have = creaturesInRadius(world, c.x, c.y, 80).filter((o) => o.companionOf === c.id).length;
+      const room = Math.max(0, 3 - have);
+      if (!allies.length) return { ok: false, message: '👥 근처에 영입할 아군 시민이 없어요.' };
+      if (room <= 0) return { ok: false, message: '👥 동료는 최대 3명까지 데리고 다닐 수 있어요.' };
+      let n = 0;
+      for (const o of allies) {
+        if (n >= room) break;
+        o.companionOf = c.id;
+        o.job = o.job === 'child' ? o.job : o.job;
+        addLifeEvent(world, o, `👥 '${c.name}'의 동료가 되었다`);
+        addEffect(world, { type: 'ring', x: o.x, y: o.y, radius: 1.2, dur: 0.45, color: '#7dff9a' });
+        n++;
+      }
+      emitSfx(world, 'chime');
+      return { ok: true, recruited: n, message: `👥 동료 ${n}명을 영입했다! (총 ${have + n}/3명) — 뒤를 따라다니며 함께 싸운다` };
     }
 
     case 'marry':
@@ -309,6 +376,7 @@ export function performPlayerAction(world, action) {
         if (!k) return { ok: false, message: '🔬 연구하려면 왕국에 소속되어야 해요.' };
         const before = k.techLevel;
         const leveled = addTechProgress(world, k, 30);
+        grantXp(world, c, 25, 'research');
         addLifeEvent(world, c, '🔬 밤새 연구했다');
         addEffect(world, { type: 'ring', x: c.x, y: c.y, radius: 1.6, dur: 0.6, color: '#7ab8ff' });
         emitSfx(world, 'click2');
@@ -328,7 +396,7 @@ export function performPlayerAction(world, action) {
         }
         const angle = Math.atan2(target.y - c.y, target.x - c.x);
         c.facing = angle;
-        shootProjectile(world, c, 'arrow', target.x, target.y, { damage: 16, speed: 17, targetId: target.id });
+        shootProjectile(world, c, 'arrow', target.x, target.y, { damage: 16 * attackMul(c), speed: 17, targetId: target.id });
         addEffect(world, { type: 'slash', x: c.x + Math.cos(angle) * 0.5, y: c.y + Math.sin(angle) * 0.5, angle, dur: 0.18 });
         emitSfx(world, 'arrow');
         addLifeEvent(world, c, '🛡️ 순찰 중 위협을 발견해 화살을 쐈다');

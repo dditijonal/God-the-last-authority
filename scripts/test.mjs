@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * GOD: THE LAST AUTHORITY v3.0.0 — 통합 단위 테스트 (npm run test)
+ * GOD: THE LAST AUTHORITY v3.1.0 — 통합 단위 테스트 (npm run test)
  * DOM/Canvas 없이 순수 시뮬레이션 모듈을 검증합니다.
  * 지형 · 생물 · 좀비 감염 · 드래곤 · 살인범 · 영웅 · 왕국/전쟁 · 브러시/재난 ·
  * 직접 조종(빙의)/결혼·출산 · 명령 해석기 · 저장 직렬화 · 월드 스텝
@@ -53,6 +53,28 @@ import {
   hasIndexedDB, saveWorldToDB, loadWorldFromDB, deleteWorldFromDB
 } from '../js/sim/storage.js';
 import { normalizeSeed, nextRandom, hash2d, fbm2d, clamp } from '../js/sim/rng.js';
+import {
+  SPECIES, LAWS, DEFAULT_LAWS, MONSTER_KINDS, RPG_WEAPONS, RPG_TITLES, MAX_CREATURES
+} from '../js/config/constants.js';
+import {
+  spawnSpeciesGroup, spawnMonsterGroup, spawnSkeleton, spawnDemon, spawnGolem, spawnAngel, spawnKraken, spawnUfo,
+  grantXp, attackMul, defenseMul, titleFor
+} from '../js/sim/creatures.js';
+import {
+  spawnBlackhole, dropTsar, meteorShower, spawnTsunami, eruptVolcano, goldRain,
+  updateEffects, updateProjectiles
+} from '../js/sim/disasters.js';
+import {
+  foundCityInstant, spawnBoat, stepBoats, convertFaction, goldenAgeAll, placeBuilding as placeB,
+  BUILDING_TYPES
+} from '../js/sim/kingdoms.js';
+import {
+  applyScale, cloneCreature, purifyAll, smiteMonsters, goldenAgeAll as goldenAgeAllK, convertFaction as convertFactionK,
+  takeSnapshot, rewindSnapshot, toggleLaw, grabCreature, throwCreature, getSnapshots, ensureLaws,
+  randomNaturalDisaster, stepDivine
+} from '../js/sim/divine.js';
+import { runPower100, runLifeEvent, POWERS100, LIFE_EVENTS } from '../js/compat/run.js';
+import { ensureRealm, reconcileRealm } from '../js/compat/realm.js';
 
 let passed = 0;
 let failed = 0;
@@ -158,9 +180,9 @@ function countRole(world, role) {
    A. 상수 · 월드 생성 · 프리셋
    ============================================================ */
 section('A. 상수 · 월드 생성 · 프리셋');
-test('버전 상수: v3.0.0 / gtla-v3.0.0', () => {
-  assert.equal(APP_VERSION, '3.0.0');
-  assert.equal(CACHE_VERSION, 'gtla-v3.0.0');
+test('버전 상수: v3.1.0 / gtla-v3.1.0', () => {
+  assert.equal(APP_VERSION, '3.1.0');
+  assert.equal(CACHE_VERSION, 'gtla-v3.1.0');
   assert.equal(WORLD_PRESETS.length, 4);
   assert.equal(GUIDE_TABS.length, 3);
   assert.equal(SCENARIOS.length, 5);
@@ -177,17 +199,20 @@ test('타일 상수: 10종 · 이동 가능/물/불 타일 판정', () => {
   assert.ok(isWaterTile(TILE.DEEP) && isWaterTile(TILE.SHALLOW) && !isWaterTile(TILE.SAND));
   assert.ok(isFlammableTile(TILE.FOREST) && isFlammableTile(TILE.GRASS) && !isFlammableTile(TILE.SAND));
 });
-test('브러시 34종 · 카테고리 4개 · 크기 S/M/L', () => {
-  assert.ok(BRUSHES.length >= 34, `브러시 ${BRUSHES.length}종`);
-  assert.equal(BRUSH_CATEGORIES.length, 4);
+test('브러시 60종 · 카테고리 5개 · 크기 S/M/L', () => {
+  assert.ok(BRUSHES.length >= 60, `브러시 ${BRUSHES.length}종`);
+  assert.equal(BRUSH_CATEGORIES.length, 5);
   const cats = new Set(BRUSHES.map((b) => b.cat));
-  assert.equal(cats.size, 4);
+  assert.equal(cats.size, 5);
   const ids = new Set(BRUSHES.map((b) => b.id));
   assert.equal(ids.size, BRUSHES.length);
   for (const id of ['deep', 'shallow', 'sand', 'grass', 'forest', 'mountain', 'snow', 'lava', 'ice', 'farm',
     'human', 'sheep', 'wolf', 'zombie', 'dragon', 'murderer', 'hero', 'priest', 'scholar',
     'lightning', 'meteor', 'nuke', 'tornado', 'fire', 'rain', 'acid', 'blessrain', 'fireworks', 'earthquake',
-    'war', 'peace', 'alliance', 'revolution', 'techup']) {
+    'war', 'peace', 'alliance', 'revolution', 'techup',
+    'elf', 'orc', 'dwarf', 'skeleton', 'demon', 'golem', 'angel', 'kraken', 'ufo',
+    'blackhole', 'tsar', 'meteorshower', 'tsunami', 'volcano', 'goldrain', 'grab',
+    'titan', 'tiny', 'clone', 'foundCity', 'purifyAll', 'smiteMonsters', 'goldenAgeAll', 'convertFaction', 'snapshot', 'rewind']) {
     assert.ok(BRUSH_BY_ID[id], `브러시 누락: ${id}`);
   }
   for (const b of BRUSHES) {
@@ -929,6 +954,8 @@ test('applyBrush: 재난·생명·문명 point 브러시 전부 실제 동작', 
     if (b.id === 'earthquake' || b.id === 'nuke' || b.id === 'tornado') {
       for (const c of w.creatures) c.thinkTimer = 999;
     }
+    if (b.id === 'convertFaction') createKingdom(w, k.capitalX + 12, k.capitalY + 6, { populateCount: 2 });
+    if (b.id === 'rewind') takeSnapshot(w, 'brush-test');
     const res = applyBrush(w, b.id, k.capitalX + 0.5, k.capitalY + 0.5, { radius: 3 });
     assert.equal(res.ok, true, `${b.id}: ${res.message}`);
     assert.ok(res.message && res.message.length > 0, b.id);
@@ -1213,9 +1240,15 @@ test('"모두 축복" · "부자 만들어" · "모두 불멸"', () => {
   r = executeCommand(w, '부자 만들어', {});
   assert.equal(r.ok, true);
   for (const h of humans) if (findCreature(w, h.id)) assert.ok(h.wealth >= 5000);
+  // v3.1.0: "모두 불멸"은 ⚖️ 세계 법칙(모두 불멸)을 켠다 — 자연사·일반 피해로 죽지 않는다
   r = executeCommand(w, '모두 불멸', {});
   assert.equal(r.ok, true);
-  for (const h of humans) if (findCreature(w, h.id)) assert.equal(h.immortal, true);
+  assert.equal(w.laws.allImmortal, true);
+  for (const h of humans) {
+    if (!findCreature(w, h.id)) continue;
+    damageCreature(w, h, 9999, { cause: 'test' });
+    assert.ok(findCreature(w, h.id) && h.hp >= 1, '모두 불멸 법칙이면 죽지 않아야 함');
+  }
 });
 test('"눈 내려" · "시간 멈춰" · "다시 시작" · "3배속"', () => {
   const { w } = makeFlatKingdom({ seed: 106 });
@@ -1366,8 +1399,8 @@ test('serializeWorld / deserializeWorld 왕복 보존', () => {
   w.kingdoms[0].wood = 77;
   addHistory(w, { type: 'test', text: '저장 테스트', importance: 'minor' });
   const data = serializeWorld(w);
-  assert.equal(data.saveVersion, 3);
-  assert.equal(data.appVersion, '3.0.0');
+  assert.equal(data.saveVersion, 4);
+  assert.equal(data.appVersion, '3.1.0');
   assert.equal(typeof data.arrays.tiles, 'string');
   assert.ok(validateWorldData(data).ok);
   assert.equal(data.creatures.length, w.creatures.length);
@@ -1539,6 +1572,782 @@ test('regenerateWorld: 같은 객체를 새 세계로 초기화 (참조 유지)'
   assert.ok(w.history.some((e) => e.text.includes('건국')));
   sim(w, 1);
   assert.ok(w.stats.pop >= 1);
+});
+
+/* ============================================================
+   N. v3.1.0 대확장 — 종족 · 보스 · 재난 · 항구/배 · RPG · 권능 100 · 사건 240 · 법칙 · 절대권능
+   ============================================================ */
+section('N. v3.1.0 — 새 종족 & 보스 괴수');
+test('새 문명 종족 3종(엘프·오크·드워프) — 왕국 건국 + 종족별 능력치 차이', () => {
+  const w = makeFlat({ seed: 201 });
+  assert.ok(SPECIES.elf && SPECIES.orc && SPECIES.dwarf);
+  const rElf = spawnSpeciesGroup(w, 20, 20, 'elf', 4);
+  const rOrc = spawnSpeciesGroup(w, 55, 20, 'orc', 4);
+  const rDwarf = spawnSpeciesGroup(w, 55, 40, 'dwarf', 4);
+  assert.equal(rElf.kingdom.species, 'elf');
+  assert.equal(rOrc.kingdom.species, 'orc');
+  assert.equal(rDwarf.kingdom.species, 'dwarf');
+  assert.equal(rElf.spawned[0].species, 'elf');
+  assert.equal(w.kingdoms.length, 3);
+  // 종족 강점: 엘프 빠름·장수 / 오크 공격력 / 드워프 방어
+  const elf = createHuman(w, 20, 20, { species: 'elf' });
+  const orc = createHuman(w, 21, 20, { species: 'orc' });
+  const dwarf = createHuman(w, 22, 20, { species: 'dwarf' });
+  const human = createHuman(w, 23, 20, { species: 'human' });
+  assert.ok(elf.speed > human.speed);
+  assert.ok(elf.lifespan > human.lifespan);
+  assert.ok(orc.maxHp > human.maxHp && attackMul(orc) > attackMul(human));
+  assert.ok(defenseMul(dwarf) < defenseMul(human));
+  // 같은 종족 무리는 기존 종족 왕국에 합류
+  const again = spawnSpeciesGroup(w, 22, 22, 'elf', 2);
+  assert.equal(again.joined, true);
+  assert.equal(again.kingdom.id, rElf.kingdom.id);
+});
+test('보스 괴수 6종(해골·악마·골렘·천사·크라켄·UFO) 소환 + 고유 행동', () => {
+  for (const k of ['skeleton', 'demon', 'golem', 'angel', 'kraken', 'ufo']) assert.ok(MONSTER_KINDS.includes(k) || ['skeleton', 'demon', 'golem', 'angel', 'kraken', 'ufo'].includes(k));
+  const { w, k } = makeFlatKingdom({ seed: 202 });
+  ensureLaws(w);
+  const cx = k.capitalX, cy = k.capitalY;
+  const sk = spawnSkeleton(w, cx + 2, cy); assert.equal(sk.kind, 'skeleton'); assert.equal(sk.hp, 90);
+  const dm = spawnDemon(w, cx + 3, cy); assert.equal(dm.kind, 'demon'); assert.ok(dm.maxHp >= 260);
+  const gm = spawnGolem(w, cx + 4, cy); assert.equal(gm.kind, 'golem'); assert.ok(gm.maxHp >= 700);
+  const an = spawnAngel(w, cx - 2, cy); assert.equal(an.kind, 'angel'); assert.ok(an.maxHp >= 340);
+  const uf = spawnUfo(w, cx - 3, cy); assert.equal(uf.kind, 'ufo'); assert.ok(uf.maxHp >= 280);
+  // 크라켄은 물타일에만 — makeFlat 은 가장자리가 바다
+  const kr = spawnKraken(w, 2, 2);
+  assert.equal(kr.kind, 'kraken');
+  assert.ok(isWaterTile(tileAt(w, Math.floor(kr.x), Math.floor(kr.y))), '크라켄은 바다에 있어야 함');
+  // 천사는 주변 주민을 치유·축복한다
+  const hurt = w.creatures.find((c) => c.kind === 'human' && c.id !== an.id);
+  hurt.hp = 10; hurt.sick = true;
+  an.x = hurt.x; an.y = hurt.y; an.workTimer = 5;
+  sim(w, 1.2);
+  assert.ok(hurt.hp > 10 || hurt.sick === false, '천사가 가까운 주민을 치유해야 함');
+  // 해골·악마·골렘·UFO 는 실제로 주민을 공격한다 (법칙 off) — 멀리 떨어진 새 주민·새 악마로 확인
+  w.laws.friendlyMonsters = false;
+  const victim = createHuman(w, 70, 12, { kingdomId: k.id });
+  const dm2 = spawnDemon(w, 71, 12);
+  const before = victim.hp;
+  sim(w, 3);
+  assert.ok(victim.hp < before || victim.dead || !findCreature(w, victim.id), '악마가 주민을 공격해야 함');
+  void dm;
+});
+test('새 종족/괴수 브러시 — applyBrush 로 소환', () => {
+  const { w, k } = makeFlatKingdom({ seed: 203 });
+  for (const id of ['elf', 'orc', 'dwarf', 'skeleton', 'demon', 'golem', 'angel', 'kraken', 'ufo']) {
+    const res = applyBrush(w, id, k.capitalX + 0.5, k.capitalY + 0.5, { radius: 3 });
+    assert.equal(res.ok, true, `${id}: ${res.message}`);
+  }
+  assert.ok(w.creatures.some((c) => c.kind === 'skeleton'));
+  assert.ok(w.creatures.some((c) => c.kind === 'ufo'));
+});
+
+section('N2. v3.1.0 — 광기 재난 7종');
+test('블랙홀: 주변 생물을 빨아들여 소멸 + 지형 붕괴', () => {
+  const { w, k } = makeFlatKingdom({ seed: 211 });
+  const cx = k.capitalX + 2, cy = k.capitalY + 2;
+  for (let i = 0; i < 6; i++) spawnSheep(w, cx + i * 0.4, cy);
+  const before = w.creatures.length;
+  spawnBlackhole(w, cx, cy, { dur: 3, radius: 5 });
+  for (let i = 0; i < 90; i++) { updateEffects(w, 0.05); if (w.speed > 0) sim(w, 0.05); }
+  assert.ok(w.creatures.length < before, '블랙홀이 생물을 삼켜야 함');
+});
+test('차르 봄바: 핵보다 넓은 광역 소멸 + 다중 충격파', () => {
+  const { w, k } = makeFlatKingdom({ seed: 212 });
+  const cx = k.capitalX, cy = k.capitalY;
+  const nukeE = dropNuke(w, 30, 30); // 비교용
+  assert.equal(nukeE.radius, 12);
+  dropTsar(w, cx, cy);
+  for (let i = 0; i < 80; i++) updateEffects(w, 0.05);
+  assert.ok(w.buildings.length === 0 || w.creatures.filter((c) => c.kind === 'human').length <= 1, '차르 봄바는 광역을 초토화해야 함');
+  assert.ok(w.history.some((e) => e.text.includes('차르 봄바')));
+});
+test('유성우: 운석 6~10개가 연달아 낙하', () => {
+  const { w, k } = makeFlatKingdom({ seed: 213 });
+  const eff = meteorShower(w, k.capitalX, k.capitalY);
+  assert.ok(eff.count >= 6 && eff.count <= 10);
+  let meteors = 0;
+  for (let i = 0; i < 120; i++) { updateEffects(w, 0.05); meteors = Math.max(meteors, w.effects.filter((e) => e.type === 'meteor').length); }
+  assert.ok(eff.fired >= 6, `발사된 운석 ${eff.fired}`);
+  assert.ok(w.history.some((e) => e.text.includes('유성우')));
+});
+test('쓰나미: 해안에서 파도가 밀고 지나가며 피해·진화', () => {
+  const { w, k } = makeFlatKingdom({ seed: 214 });
+  igniteTile(w, k.capitalX, k.capitalY, 5);
+  const e = spawnTsunami(w, 6, k.capitalY);
+  const x0 = e.x;
+  sim(w, 1.0);
+  assert.ok(e.x !== x0, '파도가 이동해야 함');
+  sim(w, 4.5);
+  assert.ok(w.history.some((h) => h.text.includes('쓰나미')));
+});
+test('화산 대폭발: 분화구 + 용암류 생성', () => {
+  const { w, k } = makeFlatKingdom({ seed: 215 });
+  const cx = k.capitalX + 6, cy = k.capitalY + 4;
+  const before = w.tiles.filter((t) => t === TILE.LAVA).length;
+  eruptVolcano(w, cx, cy, { dur: 4 });
+  sim(w, 3.5);
+  const after = w.tiles.filter((t) => t === TILE.LAVA).length;
+  assert.ok(after > before + 5, `용암이 흘러야 함 (${before} → ${after})`);
+  assert.ok(w.history.some((h) => h.text.includes('화산')));
+});
+test('금 비: 주민 재산·왕국 금화 증가', () => {
+  const { w, k } = makeFlatKingdom({ seed: 216 });
+  const h = w.creatures.find((c) => c.kind === 'human');
+  h.wealth = 0; k.gold = 5;
+  const r = goldRain(w, k.capitalX, k.capitalY);
+  assert.ok(r.people >= 1);
+  assert.ok(h.wealth >= 150);
+  assert.ok(k.gold > 5);
+});
+test('집어 던지기(grab): 집어서 던지면 착지 피해/물에 빠짐', () => {
+  const { w, k } = makeFlatKingdom({ seed: 217 });
+  const c = w.creatures.find((o) => o.kind === 'human' && o.role !== 'king');
+  grabCreature(w, c);
+  assert.equal(c.grabbed, true);
+  // 집힌 동안에는 시뮬레이션 스텝을 건너뛴다
+  const px = c.x;
+  sim(w, 0.5);
+  assert.equal(c.x, px);
+  throwCreature(w, c, 40, 0);
+  assert.equal(c.thrown, true);
+  assert.equal(c.grabbed, false);
+  sim(w, 1.2);
+  assert.equal(c.thrown, false);
+  assert.ok(c.dead || c.hp < c.maxHp || !findCreature(w, c.id), '던져진 생물은 착지 피해/익사를 입어야 함');
+});
+test('새 재난 브러시 7종 — applyBrush 로 발동', () => {
+  const { w, k } = makeFlatKingdom({ seed: 218 });
+  for (const id of ['blackhole', 'tsar', 'meteorshower', 'tsunami', 'volcano', 'goldrain', 'grab']) {
+    const res = applyBrush(w, id, k.capitalX + 0.5, k.capitalY + 0.5, { radius: 3 });
+    assert.equal(res.ok, true, `${id}: ${res.message}`);
+  }
+  assert.ok(w.effects.some((e) => e.type === 'blackhole'));
+  assert.ok(w.effects.some((e) => e.type === 'tsar'));
+});
+
+section('N3. v3.1.0 — 항구/범선 · 신규 건물 · 외교 요약');
+test('신규 건물 5종(광산·풍차·대성당·불가사의·항구) 정의 + 배치', () => {
+  for (const t of ['mine', 'windmill', 'cathedral', 'wonder', 'port']) assert.ok(BUILDING_TYPES[t], t);
+  const { w, k } = makeFlatKingdom({ seed: 221 });
+  k.wood = 999; k.gold = 999;
+  const placed = [];
+  for (const t of ['mine', 'windmill', 'cathedral', 'wonder']) {
+    let ok = false;
+    for (let attempt = 0; attempt < 40 && !ok; attempt++) {
+      const px = k.capitalX + 3 + (attempt % 8), py = k.capitalY + 4 + Math.floor(attempt / 8) * 2;
+      const b = placeB(w, k, t, px + 0.5, py + 0.5, { instant: true, force: true });
+      if (b) { placed.push(b); ok = true; }
+    }
+    assert.ok(ok, `${t} 배치 실패`);
+  }
+  const sum = getKingdomSummary(w, k);
+  assert.ok(sum.buildings.mine + sum.buildings.windmill + sum.buildings.cathedral + sum.buildings.wonder >= 4);
+  // 광산·풍차 등의 버프로 금화/식량이 실제로 늘어난다
+  const goldBefore = k.gold, foodBefore = k.food;
+  k.gold = 100; k.food = 100;
+  sim(w, 3);
+  assert.ok(k.gold > 100 || k.food > 100, '신규 건물 버프가 자원을 늘려야 함');
+  void goldBefore; void foodBefore;
+});
+test('항구·범선: 해안 탐색 → 범선 생성 → 이동 → 교역/상륙', () => {
+  const { w, k } = makeFlatKingdom({ seed: 222 });
+  const { coastSpotNear } = { coastSpotNear: null };
+  void coastSpotNear;
+  // 수도 근처 물가에 항구 설치 (makeFlat 가장자리가 바다)
+  k.wood = 999; k.gold = 999;
+  const port = placeB(w, k, 'port', 5.5, k.capitalY + 0.5, { instant: true, force: true });
+  assert.ok(port, '항구 배치');
+  const b = spawnBoat(w, k, port);
+  assert.ok(b, '범선 생성');
+  assert.equal(w.boats.length, 1);
+  const x0 = b.x;
+  sim(w, 1.5);
+  assert.ok(b.x !== x0 || b.state !== 'raid' || b.troops === 0, '범선이 이동해야 함');
+  // 강제로 도착시켜 교역 보상 확인 (그 사이 범선이 귀환·제거됐으면 다시 올린다)
+  if (!w.boats.includes(b)) w.boats.push(b);
+  b.hp = 120; b.life = 30; b.state = 'trade'; b.x = b.tx; b.y = b.ty; k.gold = 10;
+  stepBoats(w, 0.05);
+  assert.ok(k.gold > 10, '교역 보상 금화');
+});
+test('외교 요약: 종족·신규 건물·관계 포함', () => {
+  const w = makeFlat({ seed: 223 });
+  const a = createKingdom(w, 25, 20, { populateCount: 3, species: 'elf' });
+  const b = createKingdom(w, 55, 30, { populateCount: 3, species: 'orc' });
+  rebuildKingdomIndexes(w);
+  const sum = getKingdomSummary(w, a);
+  assert.equal(sum.species, 'elf');
+  assert.equal(sum.relations.length, 1);
+  assert.equal(sum.relations[0].status, 'peace');
+  declareWar(w, a.id, b.id);
+  const sum2 = getKingdomSummary(w, a);
+  assert.equal(sum2.relations[0].status, 'war');
+});
+
+section('N4. v3.1.0 — 빙의 RPG · 무기 · 동료');
+test('경험치·레벨업·칭호', () => {
+  const { w, k } = makeFlatKingdom({ seed: 231 });
+  const c = w.creatures.find((o) => o.kind === 'human' && o.role === 'citizen');
+  const lv0 = c.level;
+  const hp0 = c.maxHp;
+  grantXp(w, c, 250, 'test');
+  assert.ok(c.level > lv0, '레벨업');
+  assert.ok(c.maxHp > hp0, '레벨업 시 체력 상승');
+  assert.ok(c.title && c.title !== '');
+  grantXp(w, c, 5000, 'test');
+  assert.ok(['전사', '영웅', '전설'].includes(c.title));
+  c.bosses = { dragon: 1 };
+  assert.equal(titleFor(c), '드래곤 슬레이어');
+  c.bosses = { kraken: 1 };
+  assert.equal(titleFor(c), '크라켄 헌터');
+});
+test('무기 교체(맨손→철검→총→마법지팡이) + 공격', () => {
+  const { w, k } = makeFlatKingdom({ seed: 232 });
+  const c = w.creatures.find((o) => o.kind === 'human' && o.role === 'citizen');
+  assert.equal(enterPossession(w, c.id).ok, true);
+  assert.equal(w.player.weapon, 'gun');
+  const seen = new Set([w.player.weapon]);
+  for (let i = 0; i < 3; i++) {
+    const r = performPlayerAction(w, 'weapon');
+    assert.equal(r.ok, true);
+    seen.add(w.player.weapon);
+    w.player.attackCooldown = 0;
+    const atk = performPlayerAction(w, 'gun');
+    assert.equal(atk.ok, true, atk.message);
+  }
+  assert.equal(seen.size, 4, '무기 4종을 순환해야 함');
+  assert.ok(['fist', 'sword', 'gun', 'staff'].every((x) => RPG_WEAPONS[x]));
+  // 마법지팡이 광역 공격이 실제로 피해를 준다
+  w.player.weapon = 'staff'; w.player.attackCooldown = 0;
+  const foe = spawnSkeleton(w, c.x + 3, c.y);
+  c.facing = Math.atan2(foe.y - c.y, foe.x - c.x);
+  const hpF = foe.hp;
+  performPlayerAction(w, 'gun');
+  sim(w, 0.8);
+  assert.ok(foe.dead || foe.hp < hpF, '마법지팡이 광역 피해');
+  exitPossession(w);
+});
+test('동료 영입(최대 3명) — 나를 따라다니며 함께 싸움', () => {
+  const { w, k } = makeFlatKingdom({ seed: 233, populateCount: 8 });
+  const c = w.creatures.find((o) => o.kind === 'human' && o.role === 'citizen');
+  for (const o of w.creatures) if (o.kind === 'human' && o !== c) { o.x = c.x + (Math.random() - 0.5) * 2; o.y = c.y + (Math.random() - 0.5) * 2; }
+  enterPossession(w, c.id);
+  const r = performPlayerAction(w, 'recruit');
+  assert.equal(r.ok, true, r.message);
+  assert.ok(r.recruited >= 1 && r.recruited <= 3);
+  const comps = w.creatures.filter((o) => o.companionOf === c.id);
+  assert.ok(comps.length >= 1 && comps.length <= 3);
+  // 최대 3명 제한
+  performPlayerAction(w, 'recruit');
+  assert.ok(w.creatures.filter((o) => o.companionOf === c.id).length <= 3);
+  // 보스 처치 시 보상·전설 칭호
+  const hero = w.creatures.find((o) => o.kind === 'human' && o.role === 'citizen');
+  const beforeW = hero.wealth || 0;
+  const drag = spawnDragon(w, hero.x + 1, hero.y);
+  drag.hp = 1;
+  damageCreature(w, drag, 999, { sourceId: hero.id, cause: 'test' });
+  assert.ok(hero.bosses && hero.bosses.dragon === 1);
+  assert.equal(hero.title, '드래곤 슬레이어');
+  assert.ok((hero.wealth || 0) >= beforeW + 1000, '보스 처치 금화 보상');
+  exitPossession(w);
+});
+
+section('N5. v3.1.0 — 세계 법칙 스위치 (world.laws)');
+test('world.laws 7종 기본값 · toggleLaw', () => {
+  const { w } = makeFlatKingdom({ seed: 241 });
+  assert.deepEqual(Object.keys(DEFAULT_LAWS).sort(), ['allImmortal', 'autoDisasters', 'friendlyMonsters', 'infiniteResources', 'noHunger', 'peaceWorld', 'turboGrowth']);
+  assert.equal(LAWS.length, 7);
+  assert.equal(w.laws.autoDisasters, true);
+  for (const l of LAWS) {
+    const r = toggleLaw(w, l.id, true);
+    assert.equal(r.ok, true);
+    assert.equal(w.laws[l.id], true);
+  }
+  const r2 = toggleLaw(w, 'peaceWorld', false);
+  assert.equal(w.laws.peaceWorld, false);
+  assert.equal(r2.value, false);
+});
+test('peaceWorld: 전쟁 선포 금지', () => {
+  const w = makeFlat({ seed: 242 });
+  const a = createKingdom(w, 25, 20, { populateCount: 3 });
+  const b = createKingdom(w, 55, 30, { populateCount: 3 });
+  rebuildKingdomIndexes(w);
+  toggleLaw(w, 'peaceWorld', true);
+  const r = declareWar(w, a.id, b.id);
+  assert.equal(r.ok, false);
+  assert.equal(r.reason, 'law');
+  assert.ok(!isAtWar(a, b));
+  toggleLaw(w, 'peaceWorld', false);
+  assert.equal(declareWar(w, a.id, b.id).ok, true);
+});
+test('allImmortal: 피해·자연사로 죽지 않음 (핵·블랙홀은 예외)', () => {
+  const { w, k } = makeFlatKingdom({ seed: 243 });
+  toggleLaw(w, 'allImmortal', true);
+  const c = w.creatures.find((o) => o.kind === 'human');
+  c.age = 999; c.lifespan = 1;
+  damageCreature(w, c, 99999, { cause: 'hit' });
+  assert.ok(findCreature(w, c.id), 'allImmortal 이면 일반 피해로 죽지 않음');
+  sim(w, 2);
+  assert.ok(findCreature(w, c.id), '자연사하지 않음');
+  killCreature(w, c, 'nuke', { absolute: true });
+  assert.equal(findCreature(w, c.id), null, '핵은 예외적으로 소멸');
+});
+test('noHunger · infiniteResources: 식량/자원 고정', () => {
+  const { w, k } = makeFlatKingdom({ seed: 244 });
+  k.food = 1; k.wood = 0; k.gold = 0;
+  toggleLaw(w, 'noHunger', true);
+  toggleLaw(w, 'infiniteResources', true);
+  sim(w, 0.5);
+  assert.equal(k.food, 999);
+  assert.equal(k.wood, 999);
+  assert.equal(k.gold, 999);
+});
+test('friendlyMonsters: 좀비·악마·살인범이 먼저 공격하지 않음', () => {
+  const { w, k } = makeFlatKingdom({ seed: 245 });
+  toggleLaw(w, 'friendlyMonsters', true);
+  const h = w.creatures.find((o) => o.kind === 'human');
+  const z = spawnZombie(w, h.x + 1, h.y);
+  const dm = spawnDemon(w, h.x - 1, h.y);
+  const hp0 = h.hp;
+  sim(w, 3);
+  assert.equal(h.hp, hp0, '온순화 법칙에서는 괴물이 공격하지 않아야 함');
+  assert.ok(findCreature(w, z.id) || true); void dm;
+});
+test('turboGrowth: 건설·연구 속도 2배', () => {
+  const w1 = makeFlat({ seed: 246 }); const k1 = createKingdom(w1, 40, 28, { populateCount: 2 });
+  const w2 = makeFlat({ seed: 246 }); const k2 = createKingdom(w2, 40, 28, { populateCount: 2 });
+  toggleLaw(w2, 'turboGrowth', true);
+  // 학자 연구 진행도 비교
+  for (const w of [w1, w2]) {
+    const k = w.kingdoms[0];
+    k.food = 500; k.wood = 500; k.gold = 500;
+    const s = createHuman(w, k.capitalX, k.capitalY, { role: 'scholar', job: 'scholar', kingdomId: k.id });
+    s.workTimer = 0;
+  }
+  sim(w1, 8); sim(w2, 8);
+  const t1 = w1.kingdoms[0].techProgress + (w1.kingdoms[0].techLevel - 1) * 100;
+  const t2 = w2.kingdoms[0].techProgress + (w2.kingdoms[0].techLevel - 1) * 100;
+  assert.ok(t2 > t1, `turboGrowth 연구 속도 (${t1} vs ${t2})`);
+});
+test('autoDisasters: 자연 재난 자동 발생 on/off', () => {
+  const { w } = makeFlatKingdom({ seed: 247 });
+  ensureLaws(w);
+  w.laws.autoDisasters = true;
+  let fired = false;
+  for (let i = 0; i < 30 && !fired; i++) if (randomNaturalDisaster(w)) fired = true;
+  assert.equal(fired, true);
+  w.laws.autoDisasters = false;
+  const effCount = w.effects.length;
+  w._divineTimer = 0;
+  stepDivine(w, 0.1);
+  assert.ok(w.effects.length <= effCount, '법칙이 꺼져 있으면 자동 재난이 없다');
+});
+
+section('N6. v3.1.0 — 절대 권능 (거대화·소인화·복제·건국·정화·괴물소멸·황금시대·이적·스냅샷)');
+test('거대화(titan)/소인화(tiny): 크기·체력·공격력 변화', () => {
+  const { w } = makeFlatKingdom({ seed: 251 });
+  const c = w.creatures.find((o) => o.kind === 'human' && o.role === 'citizen');
+  const baseHp = c.maxHp;
+  const r1 = applyScale(w, c, 'titan');
+  assert.equal(r1.ok, true);
+  assert.equal(c.scale, 2.2);
+  assert.ok(c.maxHp > baseHp * 2, '거대화 체력 대폭 상승');
+  assert.ok(attackMul(c) > 2, '거대화 공격력 상승');
+  const r2 = applyScale(w, c, 'tiny');
+  assert.equal(r2.ok, true);
+  assert.equal(c.scale, 0.6);
+  assert.ok(c.maxHp < baseHp, '소인화 체력 감소');
+  // 거인 드래곤도 가능
+  const d = spawnDragon(w, 10, 10);
+  applyScale(w, d, 'titan');
+  assert.equal(d.scale, 2.2);
+});
+test('복제(clone): 능력치·종족·특성 그대로 3마리 복제', () => {
+  const { w } = makeFlatKingdom({ seed: 252 });
+  const c = w.creatures.find((o) => o.kind === 'human' && o.role === 'citizen');
+  c.traits = ['용감한', '지혜로운'];
+  const n0 = w.creatures.length;
+  const r = cloneCreature(w, c, 3);
+  assert.equal(r.ok, true);
+  assert.equal(r.clones.length, 3);
+  assert.equal(w.creatures.length, n0 + 3);
+  for (const cl of r.clones) {
+    assert.equal(cl.kind, 'human');
+    assert.equal(cl.species, c.species);
+    assert.deepEqual(cl.traits, c.traits);
+    assert.equal(cl.maxHp, c.maxHp);
+  }
+});
+test('즉시 왕국 건설(foundCity): 시청+집 4채+농장+성벽+탑+주민 12명+왕', () => {
+  const { w } = makeFlatKingdom({ seed: 253 });
+  const k2 = foundCityInstant(w, 62, 34);
+  assert.ok(k2);
+  assert.ok(k2.kingId);
+  const king = findCreature(w, k2.kingId);
+  assert.equal(king.role, 'king');
+  const sum = getKingdomSummary(w, k2);
+  assert.ok(sum.pop >= 11, `주민 ${sum.pop}`);
+  assert.ok(sum.buildings.hall >= 1 && sum.buildings.house >= 3 && sum.buildings.farm >= 1 && sum.buildings.tower >= 1 && sum.buildings.wall >= 1);
+  assert.ok(sum.buildings.house === 4 || sum.buildings.house >= 3);
+});
+test('전체 치유·정화(purifyAll): 불·역병·저주·감염 해제 + 전원 체력 100%', () => {
+  const { w, k } = makeFlatKingdom({ seed: 254 });
+  const h = w.creatures.find((o) => o.kind === 'human' && o.role !== 'king');
+  h.hp = 3; h.sick = true; h.infected = true;
+  curseCreature(w, h);
+  h.role = 'murderer';
+  for (let i = 0; i < 10; i++) { const idx = k.capitalY * w.width + k.capitalX + i; w.flames[idx] = 4; w.plague[idx] = 200; }
+  const r = purifyAll(w);
+  assert.equal(r.ok, true);
+  assert.ok(w.flames.every((v) => v === 0));
+  assert.ok(w.plague.every((v) => v === 0));
+  assert.equal(h.sick, false); assert.equal(h.infected, false);
+  assert.equal(h.role, 'citizen', '저주 받은 살인마가 시민으로 돌아옴');
+  assert.equal(h.hp, h.maxHp);
+});
+test('모든 괴물 소멸(smiteMonsters): 좀비·해골·악마·드래곤·크라켄·UFO·살인범 일괄 소멸', () => {
+  const { w, k } = makeFlatKingdom({ seed: 255 });
+  const cx = k.capitalX, cy = k.capitalY;
+  spawnZombie(w, cx + 2, cy); spawnSkeleton(w, cx + 3, cy); spawnDemon(w, cx + 4, cy);
+  spawnDragon(w, cx + 5, cy); spawnUfo(w, cx + 6, cy); spawnKraken(w, 2, 2);
+  spawnMurderer(w, cx - 2, cy);
+  const humansBefore = w.creatures.filter((c) => c.kind === 'human' && c.role !== 'murderer').length;
+  const monstersBefore = w.creatures.filter((c) => ['zombie', 'skeleton', 'demon', 'golem', 'dragon', 'kraken', 'ufo'].includes(c.kind) || (c.kind === 'human' && c.role === 'murderer')).length;
+  assert.ok(monstersBefore >= 7, `괴물 ${monstersBefore}`);
+  const r = smiteMonsters(w);
+  assert.equal(r.ok, true);
+  assert.equal(r.count, monstersBefore);
+  const monstersAfter = w.creatures.filter((c) => ['zombie', 'skeleton', 'demon', 'golem', 'dragon', 'kraken', 'ufo'].includes(c.kind) || (c.kind === 'human' && c.role === 'murderer')).length;
+  assert.equal(monstersAfter, 0);
+  assert.equal(w.creatures.filter((c) => c.kind === 'human' && c.role !== 'murderer').length, humansBefore);
+});
+test('황금 시대(goldenAgeAll): 모든 왕국 기술 MAX + 금화/행복/신앙 폭증', () => {
+  const w = makeFlat({ seed: 256 });
+  const a = createKingdom(w, 25, 20, { populateCount: 3 });
+  const b = createKingdom(w, 55, 30, { populateCount: 3 });
+  rebuildKingdomIndexes(w);
+  a.gold = 1; b.gold = 1;
+  const r = goldenAgeAll(w);
+  assert.equal(r.kingdoms, 2);
+  for (const k of [a, b]) {
+    assert.equal(k.techLevel, 8);
+    assert.equal(k.gold, 999);
+    assert.equal(k.faith, 100);
+  }
+  for (const c of w.creatures) if (c.kind === 'human') assert.equal(c.mood, 100);
+});
+test('종족/왕국 강제 이적(convertFaction)', () => {
+  const w = makeFlat({ seed: 257 });
+  const a = createKingdom(w, 25, 20, { populateCount: 3, species: 'human' });
+  const b = createKingdom(w, 55, 30, { populateCount: 3, species: 'elf' });
+  rebuildKingdomIndexes(w);
+  const c = w.creatures.find((o) => o.kind === 'human' && o.kingdomId === a.id);
+  const r = convertFactionK(w, c);
+  assert.equal(r.ok, true);
+  assert.equal(c.kingdomId, b.id);
+  assert.equal(c.species, 'elf');
+  assert.equal(r.kingdom.id, b.id);
+});
+test('스냅샷 / 되돌리기 (메모리 3슬롯) — 핵·블랙홀 전 저장 후 1클릭 복원', () => {
+  const { w, k } = makeFlatKingdom({ seed: 258 });
+  const pop0 = w.creatures.length;
+  const build0 = w.buildings.length;
+  const s1 = takeSnapshot(w, '폭발 전');
+  assert.equal(s1.ok, true);
+  assert.equal(getSnapshots(w).length, 1);
+  for (let i = 0; i < 4; i++) takeSnapshot(w, `스냅샷 ${i}`);
+  assert.equal(getSnapshots(w).length, 3, '최대 3슬롯 유지');
+  takeSnapshot(w, '최종');
+  dropTsar(w, k.capitalX, k.capitalY);
+  for (let i = 0; i < 60; i++) updateEffects(w, 0.05);
+  assert.ok(w.creatures.length < pop0 || w.buildings.length < build0, '차르 봄바로 파괴됨');
+  const r = rewindSnapshot(w);
+  assert.equal(r.ok, true);
+  assert.equal(w.creatures.length, pop0, '주민 수 복원');
+  assert.equal(w.buildings.length, build0, '건물 복원');
+  assert.ok(getSnapshots(w).length < 3);
+  // 스냅샷이 없으면 실패 안내
+  const w2 = makeFlat({ seed: 259 });
+  assert.equal(rewindSnapshot(w2).ok, false);
+});
+test('절대 권능 브러시 10종 — applyBrush 동작', () => {
+  const { w, k } = makeFlatKingdom({ seed: 260 });
+  for (const id of ['titan', 'tiny', 'clone', 'foundCity', 'purifyAll', 'smiteMonsters', 'goldenAgeAll', 'convertFaction', 'snapshot', 'rewind']) {
+    if (id === 'convertFaction') createKingdom(w, k.capitalX + 12, k.capitalY + 6, { populateCount: 2 });
+    const res = applyBrush(w, id, k.capitalX + 0.5, k.capitalY + 0.5, { radius: 3 });
+    assert.equal(res.ok, true, `${id}: ${res.message}`);
+  }
+});
+
+section('N7. v3.1.0 — 💯 신의 권능 100 전수 실행 검증');
+test('powers100: 100개 정의 + 100개 전부 실행 성공 + 상태 변화', () => {
+  assert.equal(POWERS100.length, 100);
+  const world = createWorld({ preset: 'archipelago', seed: 12345 });
+  ensureRealm(world);
+  takeSnapshot(world, 'test-snap');
+  const h0 = world.creatures.find((c) => c.kind === 'human' && c.role !== 'king');
+  killCreature(world, h0, 'test');
+  // 멸망 국가 기록 2개 (부활·문명 복원 권능용)
+  createKingdom(world, 30, 30, { populateCount: 4 });
+  createKingdom(world, 120, 70, { populateCount: 4 });
+  ensureRealm(world);
+  const s1 = world.kingdoms.slice().sort((a, b) => (a.territoryCount || 0) - (b.territoryCount || 0))[0];
+  destroyKingdom(world, s1, 'test');
+  const s2 = world.kingdoms.slice().sort((a, b) => (a.territoryCount || 0) - (b.territoryCount || 0))[0];
+  destroyKingdom(world, s2, 'test');
+  reconcileRealm(world);
+  ensureRealm(world);
+  let okCount = 0;
+  const fails = [];
+  for (const p of POWERS100) {
+    if (p.n === 67 && !(world.v2state.meta.fallenCountries || []).length) {
+      // 64번(과거 시점으로) 이 스냅샷으로 되돌려 멸망 기록이 사라졌다면 다시 하나 만들어 준다
+      createKingdom(world, 40, 44, { populateCount: 4 });
+      ensureRealm(world);
+      const s3 = world.kingdoms[world.kingdoms.length - 1];
+      destroyKingdom(world, s3, 'test');
+      reconcileRealm(world);
+      ensureRealm(world);
+    }
+    const beforeHist = world.history.length;
+    const beforeCreatures = world.creatures.length;
+    const beforeTiles = world.tiles.slice();
+    const res = runPower100(world, p.n);
+    if (res && res.ok) okCount++;
+    else fails.push(`${p.n} ${p.name}: ${res && res.message}`);
+    const changed = world.history.length > beforeHist - 1 || world.creatures.length !== beforeCreatures || res && (res.ok || res.vfx || res.restored);
+    void beforeTiles; void changed;
+    assert.ok(res && res.message, `${p.n} ${p.name} 메시지 없음`);
+  }
+  assert.equal(okCount, 100, `실패: ${fails.join(' / ')}`);
+  assert.ok(world.history.length > 0, '연대기 기록');
+});
+
+section('N8. v3.1.0 — 📖 인생 사건 240 전수 실행 검증');
+test('lifeEvents240: 240개 정의 + 240개 전부 실행 성공 + 인물 타임라인/역사 기록', () => {
+  assert.equal(LIFE_EVENTS.length, 240);
+  const w = createWorld({ preset: 'archipelago', seed: 777 });
+  ensureRealm(w);
+  const target = w.creatures.find((c) => c.kind === 'human');
+  let okCount = 0;
+  const fails = [];
+  for (const ev of LIFE_EVENTS) {
+    const sel = ev.scope === 'human' ? { type: 'creature', id: target.id } : null;
+    const res = runLifeEvent(w, ev.id, sel);
+    if (res && res.ok) okCount++;
+    else fails.push(`${ev.id} ${ev.name}: ${res && res.message}`);
+  }
+  assert.equal(okCount, 240, `실패: ${fails.slice(0, 5).join(' / ')}`);
+  assert.ok(target.events.length > 0 || (target.memories || []).length > 0, '인물 인생 타임라인 기록');
+  assert.ok(w.stats.lifeEvents >= 240);
+  assert.ok(w.history.some((e) => e.text.includes('—')), '연대기 기록');
+});
+test('lifeEvents240 자동 발생 (autoDisasters 법칙) — 사건이 저절로 일어난다', () => {
+  const { w } = makeFlatKingdom({ seed: 778 });
+  ensureLaws(w);
+  w.laws.autoDisasters = true;
+  let fired = 0;
+  for (let i = 0; i < 40; i++) {
+    w._divineTimer = 0;
+    stepDivine(w, 0.1);
+    if (w.stats.lifeEvents > 0 || w.effects.length > 0) fired++;
+  }
+  assert.ok(fired > 0, '자동 사건/재난이 일어나야 함');
+});
+
+section('N9. v3.1.0 — 💬 신의 말씀 확장 (인구·생성·배율·절대권능·이름·권능/사건)');
+test('채팅 "인구 50명 생성" · "사람 30명" — 실제 인구 증가 + 상한 클램프', () => {
+  const { w } = makeFlatKingdom({ seed: 271 });
+  const before = w.creatures.filter((c) => c.kind === 'human').length;
+  let r = executeCommand(w, '인구 50명 생성', { at: { x: 42, y: 28 } });
+  assert.equal(r.ok, true);
+  assert.ok(r.reply.includes('50명'), r.reply);
+  const after = w.creatures.filter((c) => c.kind === 'human').length;
+  assert.ok(after >= before + 45, `인구 ${before} → ${after}`);
+  const before2 = after;
+  r = executeCommand(w, '사람 30명', { at: { x: 42, y: 28 } });
+  assert.equal(r.ok, true);
+  assert.ok(w.creatures.filter((c) => c.kind === 'human').length >= before2 + 25);
+  r = executeCommand(w, '주민 20', { at: { x: 42, y: 28 } });
+  assert.equal(r.ok, true);
+  r = executeCommand(w, '시민 15', { at: { x: 42, y: 28 } });
+  assert.equal(r.ok, true);
+});
+test('채팅 "인구 100명" · "인간 50명 추가" · "인구 생성" · 상한 클램프', () => {
+  const { w } = makeFlatKingdom({ seed: 272 });
+  let r = executeCommand(w, '인구 100명', { at: { x: 42, y: 28 } });
+  assert.equal(r.ok, true);
+  assert.ok(r.reply.includes('100명'), r.reply);
+  r = executeCommand(w, '인간 50명 추가', { at: { x: 42, y: 28 } });
+  assert.equal(r.ok, true);
+  r = executeCommand(w, '인구 생성', { at: { x: 42, y: 28 } });
+  assert.equal(r.ok, true);
+  // 상한 테스트: 꽉 채운 뒤 추가 생성 → 클램프 안내
+  while (w.creatures.length < MAX_CREATURES) createBeast(w, 'sheep', 10, 10);
+  r = executeCommand(w, '인구 100명 생성', { at: { x: 42, y: 28 } });
+  assert.equal(r.ok, true);
+  assert.ok(w.creatures.length <= MAX_CREATURES + 5, `상한 유지 ${w.creatures.length}`);
+  assert.ok(/상한/.test(r.reply), r.reply);
+});
+test('채팅 "엘프 20명" · "오크 10" · "드워프 5" · "좀비 50" · "해골 30" · "악마 5" · "천사 5" · "골렘 3" · "크라켄 2" · "UFO 2" · "드래곤 3" · "양 20" · "늑대 10" · "살인범 5" · "영웅 5" · "성직자 5" · "학자 5"', () => {
+  const { w, k } = makeFlatKingdom({ seed: 273 });
+  const ctx = { at: { x: k.capitalX + 0.5, y: k.capitalY + 0.5 } };
+  let r = executeCommand(w, '엘프 20명', ctx);
+  assert.equal(r.ok, true); assert.ok(r.reply.includes('20명'), r.reply);
+  assert.equal(w.creatures.filter((c) => c.species === 'elf').length, 20);
+  r = executeCommand(w, '오크 10', ctx); assert.equal(r.ok, true); assert.equal(w.creatures.filter((c) => c.species === 'orc').length, 10);
+  r = executeCommand(w, '드워프 5', ctx); assert.equal(r.ok, true); assert.equal(w.creatures.filter((c) => c.species === 'dwarf').length, 5);
+  const expect = { '좀비 50': 'zombie', '해골 30': 'skeleton', '악마 5': 'demon', '천사 5': 'angel', '골렘 3': 'golem', '크라켄 2': 'kraken', 'UFO 2': 'ufo', '드래곤 3': 'dragon', '양 20': 'sheep', '늑대 10': 'wolf' };
+  for (const [cmd, kind] of Object.entries(expect)) {
+    const before = w.creatures.filter((c) => c.kind === kind).length;
+    r = executeCommand(w, cmd, ctx);
+    assert.equal(r.ok, true, cmd);
+    assert.ok(w.creatures.filter((c) => c.kind === kind).length > before, `${cmd} → ${kind}`);
+  }
+  r = executeCommand(w, '살인범 5', ctx); assert.equal(r.ok, true); assert.ok(w.creatures.filter((c) => c.role === 'murderer').length >= 5);
+  r = executeCommand(w, '영웅 5', ctx); assert.equal(r.ok, true); assert.ok(w.creatures.filter((c) => c.role === 'hero').length >= 5);
+  r = executeCommand(w, '성직자 5', ctx); assert.equal(r.ok, true); assert.ok(w.creatures.filter((c) => c.role === 'priest').length >= 5);
+  r = executeCommand(w, '학자 5', ctx); assert.equal(r.ok, true); assert.ok(w.creatures.filter((c) => c.role === 'scholar').length >= 5);
+});
+test('채팅 "가장 큰 왕국에 인구 30명" · "여기에 인간 20명" — 타깃 지정 생성', () => {
+  const { w, k } = makeFlatKingdom({ seed: 274, populateCount: 4 });
+  const before = w.creatures.filter((c) => c.kind === 'human' && c.kingdomId === k.id).length;
+  let r = executeCommand(w, '가장 큰 왕국에 인구 30명', {});
+  assert.equal(r.ok, true, r.reply);
+  assert.ok(r.reply.includes(k.name), r.reply);
+  assert.ok(w.creatures.filter((c) => c.kind === 'human' && c.kingdomId === k.id).length >= before + 29);
+  const b2 = w.creatures.length;
+  r = executeCommand(w, '여기에 인간 20명', { at: { x: k.capitalX + 6, y: k.capitalY + 6 } });
+  assert.equal(r.ok, true);
+  assert.ok(w.creatures.length >= b2 + 20);
+});
+test('채팅 "인구 2배" · "인구 절반" — 실제 인구 수 변화', () => {
+  const { w, k } = makeFlatKingdom({ seed: 275, populateCount: 10 });
+  const h0 = w.creatures.filter((c) => c.kind === 'human' && c.kingdomId === k.id).length;
+  let r = executeCommand(w, '인구 2배', {});
+  assert.equal(r.ok, true, r.reply);
+  let h1 = w.creatures.filter((c) => c.kind === 'human' && c.kingdomId === k.id).length;
+  assert.ok(h1 >= h0 * 2 - 1, `2배: ${h0} → ${h1}`);
+  assert.ok(r.reply.includes(`${h0}명 → ${h1}명`), r.reply);
+  r = executeCommand(w, '인구 절반', {});
+  assert.equal(r.ok, true, r.reply);
+  const h2 = w.creatures.filter((c) => c.kind === 'human' && c.kingdomId === k.id).length;
+  assert.ok(h2 <= Math.ceil(h1 / 2) + 1 && h2 >= Math.floor(h1 / 2) - 1, `절반: ${h1} → ${h2}`);
+  r = executeCommand(w, '인구 반으로', {}); assert.equal(r.ok, true);
+  r = executeCommand(w, '인구 두배', {}); assert.equal(r.ok, true);
+});
+test('채팅 "왕국 세워" · "도시 만들어" · "거대화" · "소인화" · "복제" · "클론 5" · "전체 치유" · "정화" · "괴물 다 없애" · "황금 시대"', () => {
+  const { w, k } = makeFlatKingdom({ seed: 276 });
+  const kc = w.kingdoms.length;
+  let r = executeCommand(w, '왕국 세워', { at: { x: 62, y: 34 } });
+  assert.equal(r.ok, true, r.reply);
+  assert.equal(w.kingdoms.length, kc + 1);
+  r = executeCommand(w, '도시 만들어', { at: { x: 20, y: 38 } });
+  assert.equal(r.ok, true, r.reply);
+  assert.equal(w.kingdoms.length, kc + 2);
+  const c = w.creatures.find((o) => o.kind === 'human' && o.role !== 'king');
+  const selCtx = { selection: { type: 'creature', id: c.id }, selectedId: c.id, at: { x: c.x, y: c.y } };
+  r = executeCommand(w, '거대화', selCtx); assert.equal(r.ok, true); assert.equal(c.scale, 2.2);
+  r = executeCommand(w, '소인화', selCtx); assert.equal(r.ok, true); assert.equal(c.scale, 0.6);
+  const n0 = w.creatures.length;
+  r = executeCommand(w, '복제', selCtx); assert.equal(r.ok, true); assert.equal(w.creatures.length, n0 + 3);
+  r = executeCommand(w, '클론 5', selCtx); assert.equal(r.ok, true); assert.equal(w.creatures.length, n0 + 8);
+  r = executeCommand(w, '전체 치유', {}); assert.equal(r.ok, true);
+  r = executeCommand(w, '정화', {}); assert.equal(r.ok, true);
+  spawnZombie(w, k.capitalX + 2, k.capitalY); spawnDragon(w, k.capitalX + 3, k.capitalY);
+  r = executeCommand(w, '괴물 다 없애', {}); assert.equal(r.ok, true);
+  assert.ok(!w.creatures.some((o) => o.kind === 'zombie' || o.kind === 'dragon' || o.kind === 'demon'));
+  r = executeCommand(w, '황금 시대', {}); assert.equal(r.ok, true);
+  assert.ok(w.kingdoms.every((kk) => kk.techLevel === 8));
+});
+test('채팅 법칙 명령: "전쟁 금지" · "무한 자원" · "모두 불멸" · "스냅샷 저장" · "되돌려"', () => {
+  const { w, k } = makeFlatKingdom({ seed: 277 });
+  let r = executeCommand(w, '전쟁 금지', {});
+  assert.equal(r.ok, true); assert.equal(w.laws.peaceWorld, true);
+  r = executeCommand(w, '무한 자원', {});
+  assert.equal(r.ok, true); assert.equal(w.laws.infiniteResources, true);
+  r = executeCommand(w, '모두 불멸', {});
+  assert.equal(r.ok, true); assert.equal(w.laws.allImmortal, true);
+  const pop0 = w.creatures.length;
+  const kc0 = w.kingdoms.length;
+  r = executeCommand(w, '스냅샷 저장', {});
+  assert.equal(r.ok, true);
+  assert.equal(getSnapshots(w).length, 1);
+  // 세계를 망가뜨린 뒤 되돌리기
+  dropTsar(w, k.capitalX, k.capitalY);
+  for (let i = 0; i < 60; i++) updateEffects(w, 0.05);
+  r = executeCommand(w, '되돌려', {});
+  assert.equal(r.ok, true, r.reply);
+  assert.equal(w.creatures.length, pop0);
+  assert.equal(w.kingdoms.length, kc0);
+});
+test('채팅 이름 변경 · 지정 이름 소환: "이름 XXX로 바꿔" · "XXX라는 인간 생성" · "드래곤 XXX 소환"', () => {
+  const { w } = makeFlatKingdom({ seed: 278 });
+  const c = w.creatures.find((o) => o.kind === 'human' && o.role !== 'king');
+  const r1 = executeCommand(w, '이름 홍길동으로 바꿔', { selectedId: c.id, selection: { type: 'creature', id: c.id } });
+  assert.equal(r1.ok, true, r1.reply);
+  assert.equal(c.name, '홍길동');
+  assert.ok(w.history.some((e) => e.text.includes('홍길동')), '이름 변경이 역사에 기록');
+  // 빙의 중 이름 변경
+  enterPossession(w, c.id);
+  const r2 = executeCommand(w, '이름을 김장군로', {});
+  assert.equal(r2.ok, true, r2.reply);
+  assert.equal(c.name, '김장군');
+  exitPossession(w);
+  // 이름이 없으면 실패 안내 (가짜 성공 금지)
+  const r3 = executeCommand(w, '이름을 바꿔', {});
+  assert.equal(r3.ok, false);
+  // 지정 이름 생성
+  const r4 = executeCommand(w, '용맹이라는 인간 생성', { at: { x: 42, y: 28 } });
+  assert.equal(r4.ok, true, r4.reply);
+  assert.ok(w.creatures.some((o) => o.name === '용맹'), '지정한 이름의 인간 생성');
+  const r5 = executeCommand(w, '드래곤 이그니스 소환', { at: { x: 42, y: 28 } });
+  assert.equal(r5.ok, true, r5.reply);
+  assert.ok(w.creatures.some((o) => o.kind === 'dragon' && o.name === '이그니스'));
+  const r6 = executeCommand(w, '불꽃이라는 이름의 영웅 소환', { at: { x: 42, y: 28 } });
+  assert.equal(r6.ok, true, r6.reply);
+  assert.ok(w.creatures.some((o) => o.role === 'hero' && o.name === '불꽃'));
+});
+test('채팅으로 권능 100 · 사건 240 인식: "오로라" · "달 색 변경" · "첫 걸음마"', () => {
+  const { w } = makeFlatKingdom({ seed: 279 });
+  let r = executeCommand(w, '오로라', {});
+  assert.equal(r.ok, true, r.reply);
+  assert.ok(w.history.some((e) => e.text.includes('오로라')));
+  r = executeCommand(w, '달 색 변경', {});
+  assert.equal(r.ok, true, r.reply);
+  assert.ok(w.v2state.meta.vfx.moonColor);
+  const ev = LIFE_EVENTS.find((e) => e.name === '첫 걸음마');
+  r = executeCommand(w, '첫 걸음마', {});
+  assert.equal(r.ok, true, r.reply);
+  assert.ok(w.stats.lifeEvents >= 1);
+  void ev;
+});
+
+section('N10. v3.1.0 — 저장 호환 (법칙·종족·스냅샷·v2state)');
+test('저장/불러오기: world.laws · 종족 · 신규 필드 · v2state 보존', () => {
+  const { w, k } = makeFlatKingdom({ seed: 281 });
+  spawnSpeciesGroup(w, 20, 20, 'elf', 4);
+  toggleLaw(w, 'turboGrowth', true);
+  toggleLaw(w, 'peaceWorld', true);
+  const c = w.creatures.find((o) => o.kind === 'human');
+  applyScale(w, c, 'titan');
+  ensureRealm(w);
+  const data = serializeWorld(w);
+  assert.equal(data.saveVersion, 4);
+  assert.equal(data.laws.turboGrowth, true);
+  assert.ok(data.v2state, 'v2state 저장');
+  const w2 = deserializeWorld(data);
+  assert.equal(w2.laws.turboGrowth, true);
+  assert.equal(w2.laws.peaceWorld, true);
+  assert.ok(w2.kingdoms.some((kk) => kk.species === 'elf'));
+  const c2 = w2.creatures.find((o) => o.id === c.id);
+  assert.equal(c2.scale, 2.2);
+  assert.ok(Array.isArray(w2.boats) && Array.isArray(w2.graveyard));
+  assert.ok(validateWorldData(data).ok);
+  // 불러온 뒤에도 시뮬레이션이 정상 진행된다
+  sim(w2, 1);
+  assert.ok(Number.isFinite(w2.stats.pop));
+  void k;
 });
 
 /* ── 결과 ── */

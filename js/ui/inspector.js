@@ -3,7 +3,7 @@
  * - 생물: 이름·나이·직업·왕국·재산·체력·성격·관계·인생 타임라인 + 원탭 개입 9버튼
  * - 왕국: 인구·영토·건물·기술·신앙·자원·외교 + 혁명/시대 업/수도로
  */
-import { JOB_LABELS, ROLE_LABELS, KIND_LABELS, PERSONALITY_TRAITS, ERA_NAMES } from '../config/constants.js';
+import { JOB_LABELS, ROLE_LABELS, KIND_LABELS, PERSONALITY_TRAITS, ERA_NAMES, SPECIES } from '../config/constants.js';
 import { findCreature } from '../sim/creatures.js';
 import { getKingdomSummary, findBuilding } from '../sim/kingdoms.js';
 
@@ -12,7 +12,7 @@ function esc(s) {
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-const KIND_EMOJI = { human: '🧑', sheep: '🐑', wolf: '🐺', zombie: '🧟', dragon: '🐉' };
+const KIND_EMOJI = { human: '🧑', sheep: '🐑', wolf: '🐺', zombie: '🧟', dragon: '🐉', skeleton: '💀', demon: '😈', golem: '🗿', angel: '😇', kraken: '🐙', ufo: '🛸' };
 const ROLE_EMOJI = { king: '👑', hero: '🦸', priest: '🙏', scholar: '🎓', soldier: '⚔️', guard: '🛡️', murderer: '🔪', citizen: '🧑', zombie: '🧟' };
 
 export class Inspector {
@@ -23,6 +23,8 @@ export class Inspector {
     this.id = 0;
     this.lastRefresh = 0;
     this.deadShown = false;
+    this.editing = false;       // 인라인 이름 편집 중
+    this.editKind = null;       // 'creature' | 'kingdom'
   }
 
   hide() {
@@ -36,6 +38,7 @@ export class Inspector {
   showCreature(world, id, opts = {}) {
     const c = findCreature(world, id);
     if (!c) return false;
+    if (!opts.quiet) this.editing = false;
     this.type = 'creature';
     this.id = id;
     this.visible = true;
@@ -44,7 +47,8 @@ export class Inspector {
     return true;
   }
 
-  showKingdom(world, id) {
+  showKingdom(world, id, opts = {}) {
+    if (!opts.quiet) this.editing = false;
     this.type = 'kingdom';
     this.id = id;
     this.visible = true;
@@ -88,19 +92,35 @@ export class Inspector {
     let html = '';
     html += `<div class="insp-head">`;
     html += `<span class="insp-avatar">${emoji}</span>`;
-    html += `<div class="insp-title"><b>${esc(c.name)}</b><small>${esc(kindLabel)}${isHuman ? ` · ${esc(jobLabel)}` : ''}${isPossessed ? ' · 🎮 조종 중' : ''}</small></div>`;
+    if (this.editing && this.editKind === 'creature') {
+      html += `<div class="insp-title"><input id="insp-rename-input" class="rename-input" type="text" maxlength="24" value="${esc(c.name)}" placeholder="새 이름 (최대 24자)" aria-label="새 이름" />` +
+        `<span class="rename-row"><button class="act-btn primary" data-action="insp-rename-save">저장</button><button class="act-btn" data-action="insp-rename-cancel">취소</button></span></div>`;
+    } else {
+      html += `<div class="insp-title"><b>${esc(c.name)}</b><button class="insp-edit" data-action="insp-rename-open" title="이름 변경" aria-label="이름 변경">✏️</button><small>${esc(kindLabel)}${isHuman ? ` · ${esc(jobLabel)}` : ''}${isPossessed ? ' · 🎮 조종 중' : ''}</small></div>`;
+    }
     html += `<button class="insp-close" data-action="insp-close" aria-label="닫기">✕</button>`;
     html += `</div>`;
 
     if (isHuman) {
+      const sp = SPECIES[c.species] || SPECIES.human;
       html += `<div class="insp-badges">`;
+      html += `<span class="chip">${sp.emoji} ${esc(sp.name)}</span>`;
       html += `<span class="chip">${c.gender === 'f' ? '♀ 여성' : '♂ 남성'}</span>`;
       html += `<span class="chip">🎂 ${Math.floor(c.age)}세</span>`;
+      html += `<span class="chip gold">⭐ Lv.${c.level || 1} ${esc(c.title || '시민')}</span>`;
+      if (c.customJob) html += `<span class="chip">🧑‍🚀 ${esc(c.customJob)}</span>`;
+      if (c.specialRole) html += `<span class="chip gold">${esc(c.specialIcon || '🌟')} ${esc(c.specialRole)}</span>`;
+      if ((c.scale || 1) > 1.05) html += `<span class="chip gold">🗿 거대화 ×${c.scale}</span>`;
+      else if ((c.scale || 1) < 0.95) html += `<span class="chip">🐜 소인화 ×${c.scale}</span>`;
       if (c.immortal) html += `<span class="chip gold">♾ 불멸</span>`;
       if (c.blessed) html += `<span class="chip gold">✨ 축복</span>`;
       if (c.infected) html += `<span class="chip purple">🧟 감염!</span>`;
       if (c.sick) html += `<span class="chip green">☣️ 병환</span>`;
+      if (c.frozen) html += `<span class="chip">⏸ 시간 정지</span>`;
+      if (c.companionOf) html += `<span class="chip green">👥 동료</span>`;
       html += `</div>`;
+    } else {
+      html += `<div class="insp-badges"><span class="chip">${esc(kindLabel)}</span><span class="chip">❤️ ${Math.round(c.hp)} / ${Math.round(c.maxHp)}</span>${(c.scale || 1) !== 1 ? `<span class="chip gold">크기 ×${c.scale}</span>` : ''}${c.frozen ? '<span class="chip">⏸ 시간 정지</span>' : ''}</div>`;
     }
 
     // 왕국 · 재산 · 체력 · 기분
@@ -110,6 +130,7 @@ export class Inspector {
     html += `<div class="stat-row"><span>❤️ 체력</span><b>${Math.round(c.hp)} / ${Math.round(c.maxHp)}</b></div>`;
     html += `<div class="hpbar"><i style="width:${hpPct}%;background:${hpPct > 50 ? '#5ee27a' : hpPct > 25 ? '#ffd24a' : '#ff5a5a'}"></i></div>`;
     if (isHuman) html += `<div class="stat-row"><span>😊 기분</span><b>${Math.round(c.mood || 0)}%</b></div>`;
+    if (isHuman) html += `<div class="stat-row"><span>⭐ 경험치</span><b>Lv.${c.level || 1} · ${Math.round(c.xp || 0)}/${100 + ((c.level || 1) - 1) * 70} · ${esc(c.title || '시민')}</b></div>`;
     html += `</div>`;
 
     if (isHuman && c.traits && c.traits.length) {
@@ -169,6 +190,7 @@ export class Inspector {
     html += `<button class="act-btn" data-action="insp-marry" ${!isHuman || isChild ? 'disabled' : ''} title="결혼하고 2세를 낳음 (특성 유전)">💍 결혼·출산</button>`;
     html += `<button class="act-btn" data-action="insp-murderer" ${!isHuman || isMurderer ? 'disabled' : ''} title="살인마로 변신">🔪 살인범화</button>`;
     html += `<button class="act-btn" data-action="insp-lightning" title="이 위치에 번개 강타">⚡ 번개</button>`;
+    html += `<button class="act-btn" data-action="insp-convert" ${!isHuman ? 'disabled' : ''} title="가까운 다른 왕국(종족)으로 편입">🔄 이적</button>`;
     html += `<button class="act-btn primary" data-action="insp-possess" ${!isHuman || isMurderer ? 'disabled' : ''} title="이 주민의 몸에 빙의해 직접 조종">🎮 직접 조종</button>`;
     html += `</div>`;
     if (opts.quiet === true) {
@@ -188,10 +210,16 @@ export class Inspector {
     const sum = getKingdomSummary(world, k);
     if (!sum) { this.hide(); return; }
     const st = k ? k : null;
+    const spK = SPECIES[sum.species || 'human'] || SPECIES.human;
     let html = '';
     html += `<div class="insp-head">`;
     html += `<span class="insp-avatar" style="background:${sum.color}33;border-color:${sum.color}">🏰</span>`;
-    html += `<div class="insp-title"><b>${esc(sum.name)}</b><small>${esc(sum.government)} · ${sum.foundedYear}년차 건국</small></div>`;
+    if (this.editing && this.editKind === 'kingdom') {
+      html += `<div class="insp-title"><input id="kinsp-rename-input" class="rename-input" type="text" maxlength="24" value="${esc(sum.name)}" placeholder="새 왕국 이름 (최대 24자)" aria-label="새 왕국 이름" />` +
+        `<span class="rename-row"><button class="act-btn primary" data-action="kinsp-rename-save">저장</button><button class="act-btn" data-action="kinsp-rename-cancel">취소</button></span></div>`;
+    } else {
+      html += `<div class="insp-title"><b>${esc(sum.name)}</b><button class="insp-edit" data-action="kinsp-rename-open" title="왕국 이름 변경" aria-label="왕국 이름 변경">✏️</button><small>${spK.emoji} ${esc(spK.name)} · ${esc(sum.government)} · ${sum.foundedYear}년차 건국</small></div>`;
+    }
     html += `<button class="insp-close" data-action="kinsp-close" aria-label="닫기">✕</button>`;
     html += `</div>`;
 
@@ -200,6 +228,7 @@ export class Inspector {
     html += `<div class="stat-row"><span>👥 인구</span><b>${sum.pop} / ${sum.capacity} (병사 ${sum.soldiers})</b></div>`;
     html += `<div class="stat-row"><span>🗺️ 영토</span><b>${sum.territory}칸</b></div>`;
     html += `<div class="stat-row"><span>🏗️ 건물</span><b>🏛${sum.buildings.hall} 🏠${sum.buildings.house} 🌾${sum.buildings.farm} 🗼${sum.buildings.tower} 🧱${sum.buildings.wall}</b></div>`;
+    html += `<div class="stat-row"><span>🏗️ 신규</span><b>⛏${sum.buildings.mine || 0} 🌬${sum.buildings.windmill || 0} ⛪${sum.buildings.cathedral || 0} 🔺${sum.buildings.wonder || 0} ⚓${sum.buildings.port || 0}</b></div>`;
     html += `<div class="stat-row"><span>🔬 기술</span><b>${esc(sum.era)} (Lv.${sum.techLevel}) ${sum.techProgress}/${sum.techNeed}</b></div>`;
     html += `<div class="insp-progress"><i style="width:${Math.min(100, Math.round((sum.techProgress / Math.max(1, sum.techNeed)) * 100))}%"></i></div>`;
     html += `<div class="stat-row"><span>🙏 신앙</span><b>${sum.faith}%</b></div>`;

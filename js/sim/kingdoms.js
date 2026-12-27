@@ -3,7 +3,7 @@
  */
 import {
   TILE, KINGDOM_PALETTE, GOVERNMENTS, ERA_NAMES, WAR_THRESHOLD, ALLIANCE_THRESHOLD,
-  MAX_BUILDINGS_PER_KINGDOM, MAX_POP_PER_KINGDOM, isWalkableTile, isWaterTile
+  MAX_BUILDINGS_PER_KINGDOM, MAX_POP_PER_KINGDOM, isWalkableTile, isWaterTile, SPECIES
 } from '../config/constants.js';
 import { nextRandom, rand, randInt, chance, pick, clamp, dist } from './rng.js';
 import { randomKingdomName } from '../data/names.js';
@@ -19,7 +19,12 @@ export const BUILDING_TYPES = Object.freeze({
   house: { name: '집',     size: 2, hp: 95,  wood: 4, gold: 0 },
   farm:  { name: '농장',   size: 3, hp: 70,  wood: 3, gold: 0 },
   tower: { name: '탑',     size: 1, hp: 160, wood: 7, gold: 2 },
-  wall:  { name: '성벽',   size: 1, hp: 130, wood: 2, gold: 0 }
+  wall:  { name: '성벽',   size: 1, hp: 130, wood: 2, gold: 0 },
+  mine:  { name: '광산',   size: 2, hp: 150, wood: 5, gold: 2 },
+  windmill: { name: '풍차', size: 2, hp: 120, wood: 6, gold: 2 },
+  cathedral: { name: '대성당', size: 3, hp: 260, wood: 12, gold: 8 },
+  wonder: { name: '불가사의', size: 4, hp: 420, wood: 20, gold: 20 },
+  port:  { name: '항구',   size: 3, hp: 210, wood: 10, gold: 5 }
 });
 
 export function kingdomById(world, id) {
@@ -296,8 +301,9 @@ export function destroyBuilding(world, b, opts = {}) {
    ───────────────────────────────────────────── */
 export function createKingdom(world, x, y, opts = {}) {
   const pos = findWalkableNear(world, x, y, 12);
+  const species = SPECIES[opts.species] ? opts.species : 'human';
   const usedNames = new Set(world.kingdoms.map((k) => k.name));
-  const name = opts.name || randomKingdomName(world, usedNames);
+  const name = opts.name || randomKingdomName(world, usedNames, species);
   const usedColors = new Set(world.kingdoms.map((k) => k.colorIndex));
   let colorIndex = opts.colorIndex;
   if (colorIndex === undefined) {
@@ -310,6 +316,7 @@ export function createKingdom(world, x, y, opts = {}) {
   const k = {
     id: world.nextId++,
     name,
+    species,
     colorIndex: colorIndex % KINGDOM_PALETTE.length,
     color: pal.main,
     colorLight: pal.light,
@@ -340,7 +347,7 @@ export function createKingdom(world, x, y, opts = {}) {
   if (world._kingdomById) world._kingdomById.set(k.id, k);
   // 주변 왕국과 기본 관계
   for (const other of world.kingdoms) {
-    if (other === k) continue;
+    if (other === k || !other || !other.relations) continue;
     const rel = 0;
     k.relations[other.id] = rel;
     other.relations[k.id] = rel;
@@ -369,18 +376,19 @@ export function createKingdom(world, x, y, opts = {}) {
 
   if (opts.populate !== false) {
     const king = createHuman(world, pos.x, pos.y, {
-      role: 'king', job: 'king', kingdomId: k.id, age: rand(world, 30, 52), scatter: 1.3
+      role: 'king', job: 'king', kingdomId: k.id, age: rand(world, 30, 52), scatter: 1.3, species
     });
     k.kingId = king.id;
     const count = opts.populateCount !== undefined ? opts.populateCount : 4;
     for (let i = 0; i < count; i++) {
       const c = createHuman(world, pos.x + rand(world, -2, 2), pos.y + rand(world, -2, 2), {
-        kingdomId: k.id, age: rand(world, 18, 45), scatter: 1.5
+        kingdomId: k.id, age: rand(world, 18, 45), scatter: 1.5, species
       });
       assignBestJob(world, c, k);
     }
   }
-  addHistory(world, { type: 'kingdom', text: `새 왕국 '${k.name}'이(가) 건국되었다!`, x: k.capitalX, y: k.capitalY, importance: 'major' });
+  const spInfo = SPECIES[species];
+  addHistory(world, { type: 'kingdom', text: `${spInfo.emoji} ${spInfo.name} 왕국 '${k.name}'이(가) 건국되었다!`, x: k.capitalX, y: k.capitalY, importance: 'major' });
   addEffect(world, { type: 'ring', x: k.capitalX + 0.5, y: k.capitalY + 0.5, radius: 4, dur: 0.9, color: pal.main });
   emitSfx(world, 'chime');
   return k;
@@ -448,6 +456,7 @@ export function isAllied(a, b) {
 export function declareWar(world, aId, bId, opts = {}) {
   const a = kingdomById(world, aId), b = kingdomById(world, bId);
   if (!a || !b || a === b) return { ok: false, reason: 'invalid' };
+  if (world.laws && world.laws.peaceWorld) return { ok: false, reason: 'law' };
   if (isAtWar(a, b)) return { ok: false, reason: 'already' };
   setRelation(a, b, -85);
   if (a.warSince) a.warSince[b.id] = world.simSeconds || 0;
@@ -603,7 +612,7 @@ export function driftDiplomacy(world) {
     }
   }
   // AI 자발적 전쟁
-  if (ks.length >= 2 && chance(world, 0.14)) {
+  if (!(world.laws && world.laws.peaceWorld) && ks.length >= 2 && chance(world, 0.14)) {
     const a = pick(world, ks);
     if (!a || (a.warCooldown || 0) > (world.simSeconds || 0)) return;
     // 가장 사이 나쁜 / 인접 왕국
@@ -802,6 +811,23 @@ function kingdomAI(world, k, pop, bCounts, atWar) {
   if (bCounts.house < 16 && (k.wood || 0) >= 4 && chance(world, 0.5)) {
     if (tryPlaceNear(world, k, 'house', 10)) return;
   }
+  // 신규 건물: 광산 · 풍차 · 대성당 · 불가사의 · 항구
+  if ((bCounts.mine || 0) < Math.max(1, Math.floor(pop / 14)) && k.techLevel >= 2 && (k.wood || 0) >= 5 && (k.gold || 0) >= 2) {
+    if (tryPlaceNear(world, k, 'mine', 11)) return;
+  }
+  if ((bCounts.windmill || 0) < Math.max(1, Math.floor(pop / 16)) && (k.wood || 0) >= 6 && pop >= 8) {
+    if (tryPlaceNear(world, k, 'windmill', 10)) return;
+  }
+  if ((bCounts.cathedral || 0) < (k.techLevel >= 4 ? 1 : 0) && (k.wood || 0) >= 12 && (k.gold || 0) >= 8) {
+    if (tryPlaceNear(world, k, 'cathedral', 10)) return;
+  }
+  if ((bCounts.wonder || 0) < (k.techLevel >= 5 ? 1 : 0) && (k.wood || 0) >= 20 && (k.gold || 0) >= 20) {
+    if (tryPlaceNear(world, k, 'wonder', 12)) return;
+  }
+  if ((bCounts.port || 0) < 1 && k.techLevel >= 2 && (k.wood || 0) >= 10 && (k.gold || 0) >= 5) {
+    const spot = coastSpotNear(world, k, 12);
+    if (spot && placeBuilding(world, k, 'port', spot.x, spot.y, { requireOwned: false })) return;
+  }
   // 인구 유입 / 출생 보강
   if ((k.food || 0) >= 6 && pop < capacity && pop < MAX_POP_PER_KINGDOM && chance(world, 0.32)) {
     k.food -= 3;
@@ -882,6 +908,205 @@ export function destroyKingdom(world, k, reason = 'collapse') {
   return name;
 }
 
+/* 해안 항구 자리 탐색: 바다에 인접한 모래/초원 타일 */
+export function coastSpotNear(world, k, maxR = 12) {
+  const cx = k.capitalX, cy = k.capitalY;
+  for (let attempt = 0; attempt < 80; attempt++) {
+    const r = 2 + nextRandom(world) * maxR;
+    const a = nextRandom(world) * Math.PI * 2;
+    const tx = Math.floor(cx + Math.cos(a) * r), ty = Math.floor(cy + Math.sin(a) * r);
+    if (!inBounds(world, tx, ty)) continue;
+    const tt = tileAt(world, tx, ty);
+    if (tt !== TILE.SAND && tt !== TILE.GRASS) continue;
+    if (world.occupied[ty * world.width + tx]) continue;
+    let sea = false;
+    for (let dy = -2; dy <= 2 && !sea; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const nx = tx + dx, ny = ty + dy;
+      if (inBounds(world, nx, ny) && isWaterTile(tileAt(world, nx, ny))) { sea = true; break; }
+    }
+    if (sea) return { x: tx + 0.5, y: ty + 0.5 };
+  }
+  return null;
+}
+
+/* ── 항구 · 범선: 바다를 건너 교역하거나 상륙 침공 ── */
+export function spawnBoat(world, k, port) {
+  world.boats = world.boats || [];
+  if (world.boats.length >= 24) return null;
+  const other = world.kingdoms.filter((o) => o.id !== k.id);
+  const target = other.length ? other[Math.floor(nextRandom(world) * other.length)] : null;
+  // 출발점: 항구 주변 바다
+  let sx = port.x, sy = port.y;
+  for (let r = 2; r <= 6; r++) {
+    let found = false;
+    for (let dy = -r; dy <= r && !found; dy++) for (let dx = -r; dx <= r && !found; dx++) {
+      const nx = Math.floor(port.x) + dx, ny = Math.floor(port.y) + dy;
+      if (inBounds(world, nx, ny) && isWaterTile(tileAt(world, nx, ny))) { sx = nx + 0.5; sy = ny + 0.5; found = true; }
+    }
+    if (found) break;
+  }
+  const atWar = target ? isAtWar(k, target) : false;
+  let tx = sx + rand(world, -20, 20), ty = sy + rand(world, -20, 20);
+  if (target) {
+    const spot = coastSpotNear(world, target, 10);
+    tx = spot ? spot.x : target.capitalX + 0.5; ty = spot ? spot.y : target.capitalY + 0.5;
+  }
+  const b = {
+    id: world.nextId++, kingdomId: k.id, x: sx, y: sy, sx, sy, tx, ty,
+    hp: 120, maxHp: 120, state: atWar ? 'raid' : 'trade', targetKingdomId: target ? target.id : 0,
+    troops: atWar ? Math.min(4, Math.max(1, Math.floor(getKingdomPopulation(world, k) / 12))) : 0,
+    angle: 0, speed: 2.0, life: 50
+  };
+  world.boats.push(b);
+  return b;
+}
+
+export function stepBoats(world, dt) {
+  if (!world.boats || !world.boats.length) return;
+  for (let i = world.boats.length - 1; i >= 0; i--) {
+    const b = world.boats[i];
+    b.life -= dt;
+    if (b.hp <= 0 || b.life <= 0) { world.boats.splice(i, 1); continue; }
+    const tx = b.state === 'return' ? b.sx : b.tx, ty = b.state === 'return' ? b.sy : b.ty;
+    const dx = tx - b.x, dy = ty - b.y;
+    const d = Math.hypot(dx, dy);
+    b.angle = Math.atan2(dy, dx);
+    if (d > 1.4) {
+      const nx = b.x + (dx / d) * b.speed * dt, ny = b.y + (dy / d) * b.speed * dt;
+      if (inBounds(world, Math.floor(nx), Math.floor(ny))) {
+        const t = tileAt(world, Math.floor(nx), Math.floor(ny));
+        if (isWaterTile(t)) { b.x = nx; b.y = ny; }
+        else { // 육지에 닿으면 상륙
+          b.x = b.x; b.y = b.y;
+          landBoat(world, b);
+          if (b.state === 'return') { world.boats.splice(i, 1); continue; }
+        }
+      }
+    } else {
+      landBoat(world, b);
+    }
+  }
+}
+
+function landBoat(world, b) {
+  const k = kingdomById(world, b.kingdomId);
+  const target = b.targetKingdomId ? kingdomById(world, b.targetKingdomId) : null;
+  if (b.state === 'trade') {
+    if (k) { k.gold = Math.min(999, (k.gold || 0) + 14); k.food = Math.min(999, (k.food || 0) + 6); }
+    addEffect(world, { type: 'ring', x: b.x, y: b.y, radius: 2, dur: 0.5, color: '#ffd75e' });
+    if (chance(world, 0.25)) addHistory(world, { type: 'kingdom', text: `${k ? k.name : '?'}의 범선이 교역을 마치고 돌아온다`, x: b.x, y: b.y, importance: 'minor' });
+    b.state = 'return';
+  } else if (b.state === 'raid') {
+    const pos = findWalkableNear(world, b.x, b.y, 6);
+    let n = 0;
+    for (let i = 0; i < b.troops; i++) {
+      const c = createHuman(world, pos.x + rand(world, -1.5, 1.5), pos.y + rand(world, -1.5, 1.5), {
+        kingdomId: k ? k.id : 0, age: rand(world, 20, 38), role: 'soldier', job: 'soldier', species: k ? k.species : 'human', scatter: 1.2
+      });
+      n++;
+      void c;
+    }
+    for (const bb of world.buildings.slice()) {
+      if (!bb.destroyed && target && bb.kingdomId === target.id && Math.hypot(bb.x - pos.x, bb.y - pos.y) < 5) damageBuilding(world, bb, 35, { cause: 'raid' });
+    }
+    if (target) addHistory(world, { type: 'war', text: `⚓ ${k ? k.name : '??'}의 범선이 ${target.name} 해안에 상륙해 약탈을 벌였다!`, x: pos.x, y: pos.y, importance: 'major' });
+    addEffect(world, { type: 'ring', x: pos.x, y: pos.y, radius: 3, dur: 0.7, color: '#ff4d4d' });
+    b.state = 'return';
+  } else {
+    if (k) { k.gold = Math.min(999, (k.gold || 0) + 4); }
+  }
+  b.troops = 0;
+}
+
+/* ── 즉시 왕국·도시 건설 (절대 권능 foundCity) ── */
+export function foundCityInstant(world, x, y, opts = {}) {
+  const species = SPECIES[opts.species] ? opts.species : 'human';
+  const k = createKingdom(world, x, y, { species, populateCount: 0 });
+  if (!k) return null;
+  k.techLevel = Math.max(k.techLevel, 2);
+  k.food = 80; k.wood = 60; k.gold = 60;
+  const cx = k.capitalX, cy = k.capitalY;
+  const tryPlace = (type, r) => {
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const a = nextRandom(world) * Math.PI * 2;
+      const rr = 2 + nextRandom(world) * r;
+      const px = cx + 0.5 + Math.cos(a) * rr, py = cy + 0.5 + Math.sin(a) * rr;
+      if (canPlaceBuilding(world, type, px, py, { requireOwned: type !== 'farm' && type !== 'wall', kingdomId: k.id })) {
+        const b = placeBuilding(world, k, type, px, py, { instant: true, free: true, force: true });
+        if (b) return b;
+      }
+    }
+    return null;
+  };
+  let houses = 0;
+  for (let i = 0; i < 14 && houses < 4; i++) if (tryPlace('house', 6)) houses++;
+  tryPlace('farm', 8); tryPlace('farm', 8); tryPlace('tower', 6); tryPlace('windmill', 7);
+  let walls = 0;
+  for (let i = 0; i < 14 && walls < 4; i++) if (tryPlace('wall', 4)) walls++;
+  // 주민 12명 + 왕
+  const king = createHuman(world, cx, cy, { role: 'king', job: 'king', kingdomId: k.id, age: rand(world, 30, 50), species, scatter: 1.0 });
+  k.kingId = king.id;
+  for (let i = 0; i < 11; i++) {
+    const c = createHuman(world, cx + rand(world, -2.5, 2.5), cy + rand(world, -2.5, 2.5), { kingdomId: k.id, age: rand(world, 18, 44), species, scatter: 1.4 });
+    assignBestJob(world, c, k);
+  }
+  k.food = 120; k.wood = 40; k.gold = 30;
+  addHistory(world, { type: 'kingdom', text: `🏙️ ${SPECIES[species].name} 왕국 '${k.name}'이(가) 하루아침에 세워졌다! (시청·집 4채·농장·성벽·탑·주민 12명)`, x: cx, y: cy, importance: 'major' });
+  addEffect(world, { type: 'ring', x: cx + 0.5, y: cy + 0.5, radius: 5, dur: 1.0, color: k.color });
+  emitSfx(world, 'chime');
+  return k;
+}
+
+/* ── 주민을 다른 왕국(종족)으로 편입 ── */
+export function convertFaction(world, c, targetKingdom = null) {
+  if (!c || c.kind !== 'human' || c.dead) return null;
+  let k = targetKingdom;
+  if (!k) {
+    k = world.kingdoms.filter((o) => o.id !== c.kingdomId)
+      .sort((a, b) => dist(a.capitalX, a.capitalY, c.x, c.y) - dist(b.capitalX, b.capitalY, c.x, c.y))[0] || null;
+  }
+  if (!k) return null;
+  const old = c.kingdomId ? kingdomById(world, c.kingdomId) : null;
+  if (old && old.kingId === c.id) { old.kingId = 0; ensureKing(world, old); }
+  c.kingdomId = k.id;
+  c.role = 'citizen'; c.job = 'citizen';
+  if (k.species && c.kind === 'human' && k.species !== c.species) {
+    // 종족도 함께 바뀐다 (이적)
+    c.species = k.species;
+    const sp = SPECIES[k.species];
+    c.speed = (c.baseSpeed || (c.baseSpeed = c.speed)) * sp.speedMul;
+  }
+  c.mood = 80;
+  addLifeEvent(world, c, `🔄 ${k.name}(${SPECIES[k.species || 'human'].name})에 편입되었다`);
+  addHistory(world, { type: 'kingdom', text: `🔄 '${c.name}'이(가) ${k.name}에 편입되었다`, x: c.x, y: c.y, importance: 'minor' });
+  addEffect(world, { type: 'ring', x: c.x, y: c.y, radius: 1.6, dur: 0.6, color: k.color });
+  assignBestJob(world, c, k);
+  return k;
+}
+
+/* ── 황금 시대: 모든 왕국 기술 MAX + 금화·행복·신앙 폭증 ── */
+export function goldenAgeAll(world) {
+  const ks = world.kingdoms.slice();
+  for (const k of ks) {
+    k.techLevel = ERA_NAMES.length;
+    k.techProgress = 0;
+    k.gold = 999; k.food = 999; k.wood = 999;
+    k.faith = 100;
+  }
+  let n = 0;
+  for (const c of world.creatures) {
+    if (c.kind === 'human' && !c.dead) {
+      c.mood = 100; c.hp = c.maxHp; c.blessed = true;
+      addLifeEvent(world, c, '🌟 황금 시대가 도래했다');
+      n++;
+    }
+  }
+  addHistory(world, { type: 'milestone', text: `🌟 황금 시대! 모든 왕국이 ${ERA_NAMES[ERA_NAMES.length - 1]}으로 도약하고 금화·신앙이 가득 찼다!`, x: world.width / 2, y: world.height / 2, importance: 'major' });
+  addEffect(world, { type: 'bless', x: world.width / 2, y: world.height / 2, radius: 30, dur: 2.4, small: true });
+  emitSfx(world, 'chime');
+  return { kingdoms: ks.length, people: n };
+}
+
 /* ─────────────────────────────────────────────
    왕국 스텝
    ───────────────────────────────────────────── */
@@ -897,13 +1122,20 @@ export function stepKingdoms(world, dt) {
     const pop = popByK.get(k.id) || 0;
 
     // 건물 집계
-    const bCounts = { hall: 0, house: 0, farm: 0, tower: 0, wall: 0 };
-    let farmGrow = 0;
+    const bCounts = { hall: 0, house: 0, farm: 0, tower: 0, wall: 0, mine: 0, windmill: 0, cathedral: 0, wonder: 0, port: 0 };
+    let farmGrow = 0, mineBonus = 0, windBonus = 0, cathBonus = 0, wonderBonus = 0, portCount = 0;
     for (const bid of k.buildingIds) {
       const b = world._buildingById ? world._buildingById.get(bid) : world.buildings.find((x) => x.id === bid);
       if (!b || b.destroyed) continue;
       bCounts[b.type] = (bCounts[b.type] || 0) + 1;
-      if (b.progress >= 1 && b.type === 'farm') farmGrow++;
+      if (b.progress >= 1) {
+        if (b.type === 'farm') farmGrow++;
+        else if (b.type === 'mine') mineBonus++;
+        else if (b.type === 'windmill') windBonus++;
+        else if (b.type === 'cathedral') cathBonus++;
+        else if (b.type === 'wonder') wonderBonus++;
+        else if (b.type === 'port') portCount++;
+      }
       // 타워 공격
       if (b.progress >= 1 && b.type === 'tower') {
         b.towerCd = (b.towerCd || 0) - dt;
@@ -929,10 +1161,15 @@ export function stepKingdoms(world, dt) {
       }
     }
 
-    // 자원
-    k.food = Math.min(999, (k.food || 0) + farmGrow * dt * 0.18);
-    k.gold = Math.min(999, (k.gold || 0) + pop * dt * 0.015);
-    k.faith = Math.max(0, (k.faith || 0) - dt * 0.05);
+    // 자원 (신규 건물 버프 + 종족 보정 + 세계 법칙)
+    const spD = k.species === 'dwarf' ? 1.45 : 1;
+    const spF = k.species === 'elf' ? 1.25 : 1;
+    k.food = Math.min(999, (k.food || 0) + farmGrow * dt * 0.18 * spF + windBonus * dt * 0.3 + (k.species === 'elf' ? dt * 0.12 : 0));
+    k.gold = Math.min(999, (k.gold || 0) + pop * dt * 0.015 + mineBonus * dt * 0.5 * spD + wonderBonus * dt * 0.4);
+    k.wood = Math.min(999, (k.wood || 0) + mineBonus * dt * 0.16 * spD);
+    k.faith = Math.min(100, Math.max(0, (k.faith || 0) - dt * 0.05 + cathBonus * dt * 0.4 + wonderBonus * dt * 0.3));
+    if (world.laws && world.laws.infiniteResources) { k.wood = 999; k.gold = 999; k.food = 999; }
+    if (world.laws && world.laws.noHunger) k.food = 999;
 
     // 영토 확장
     k.expandTimer -= dt;
@@ -969,6 +1206,22 @@ export function stepKingdoms(world, dt) {
     }
   }
 
+  // 항구 → 범선 건조 · 범선 이동
+  world.boats = world.boats || [];
+  world._boatTimer = (world._boatTimer || 0) - dt;
+  if (world._boatTimer <= 0) {
+    world._boatTimer = 14;
+    for (const k of world.kingdoms) {
+      const port = world.buildings.find((b) => b.kingdomId === k.id && b.type === 'port' && b.progress >= 1 && !b.destroyed);
+      if (!port) continue;
+      const mine = world.boats.filter((b) => b.kingdomId === k.id).length;
+      if (mine < 2 && (k.gold || 0) >= 8 && world.kingdoms.length >= 1) {
+        if (spawnBoat(world, k, port)) { k.gold = Math.max(0, k.gold - 8); }
+      }
+    }
+  }
+  stepBoats(world, dt);
+
   // 세계 단위 타이머: 결혼/출산
   world._familyTimer = (world._familyTimer || 0) - dt;
   if (world._familyTimer <= 0) {
@@ -988,7 +1241,7 @@ function nearestTowerTarget(world, b, enemyIds) {
   let best = null, bestD = 9.5 * 9.5;
   for (const c of world.creatures) {
     if (c.dead) continue;
-    const hostile = c.kind === 'zombie' || c.kind === 'dragon' || c.kind === 'wolf' ||
+    const hostile = c.kind === 'zombie' || c.kind === 'dragon' || c.kind === 'wolf' || c.kind === 'skeleton' || c.kind === 'demon' || c.kind === 'golem' || c.kind === 'ufo' ||
       (c.kind === 'human' && c.role === 'murderer') ||
       (c.kind === 'human' && c.kingdomId && enemyIds.includes(c.kingdomId));
     if (!hostile) continue;
@@ -1036,7 +1289,7 @@ export function getKingdomSummary(world, k) {
       if (c.role === 'soldier') soldiers++;
     }
   }
-  let house = 0, farm = 0, tower = 0, wall = 0, hall = 0;
+  let house = 0, farm = 0, tower = 0, wall = 0, hall = 0, mine = 0, windmill = 0, cathedral = 0, wonder = 0, port = 0;
   for (const bid of k.buildingIds) {
     const b = findBuilding(world, bid);
     if (!b || b.destroyed) continue;
@@ -1045,6 +1298,11 @@ export function getKingdomSummary(world, k) {
     else if (b.type === 'tower') tower++;
     else if (b.type === 'wall') wall++;
     else if (b.type === 'hall') hall++;
+    else if (b.type === 'mine') mine++;
+    else if (b.type === 'windmill') windmill++;
+    else if (b.type === 'cathedral') cathedral++;
+    else if (b.type === 'wonder') wonder++;
+    else if (b.type === 'port') port++;
   }
   const king = k.kingId ? findCreature(world, k.kingId) : null;
   const relations = [];
@@ -1058,9 +1316,10 @@ export function getKingdomSummary(world, k) {
   }
   return {
     id: k.id, name: k.name, color: k.color, colorLight: k.colorLight, colorDark: k.colorDark,
+    species: k.species || 'human',
     government: k.government, kingName: king ? king.name : '없음',
     pop, capacity: 10 + house * 5, soldiers,
-    buildings: { hall, house, farm, tower, wall, total: k.buildingIds.length },
+    buildings: { hall, house, farm, tower, wall, mine, windmill, cathedral, wonder, port, total: k.buildingIds.length },
     territory: k.territoryCount || 0,
     food: Math.round(k.food || 0), wood: Math.round(k.wood || 0), gold: Math.round(k.gold || 0),
     faith: Math.round(k.faith || 0), techLevel: k.techLevel || 1,

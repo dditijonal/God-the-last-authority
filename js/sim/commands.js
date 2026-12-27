@@ -3,10 +3,10 @@
  * 구어체·복합 명령 지원. 알아듣지 못한 말은 가짜 성공 없이 예시 3개를 제안합니다.
  */
 import {
-  TILE, WAR_THRESHOLD
+  TILE, WAR_THRESHOLD, SPECIES, LAWS, MAX_CREATURES, MONSTER_KINDS
 } from '../config/constants.js';
 import { randInt, chance, clamp, dist } from './rng.js';
-import { randomLandTile, tileAt, normalizePreset } from './terrain.js';
+import { randomLandTile, tileAt, normalizePreset, findWalkableNear } from './terrain.js';
 import { addHistory } from './history.js';
 import { emitSfx, addEffect } from './events.js';
 import {
@@ -14,17 +14,26 @@ import {
   spawnSheepGroup, spawnWolfGroup, spawnZombieGroup, spawnDragonGroup,
   spawnMurderer, spawnHero, spawnPriest, spawnScholar,
   blessCreature, curseCreature, makeKing, makeRich, makeImmortal,
-  marryCreatures, giveBirth, addLifeEvent
+  marryCreatures, giveBirth, addLifeEvent, createHuman, assignBestJob,
+  spawnSpeciesGroup, spawnMonsterGroup, killCreature
 } from './creatures.js';
 import {
   kingdomById, declareWar, makePeace, makeAlliance, worldWar, worldPeace,
-  declareWorldAlliance, revolution, techUp, createKingdom, ensureRivalKingdom, getRelation
+  declareWorldAlliance, revolution, techUp, createKingdom, ensureRivalKingdom, getRelation,
+  foundCityInstant, getKingdomPopulation
 } from './kingdoms.js';
 import {
   strikeLightning, launchMeteor, dropNuke, spawnTornado, earthquake, fireworks,
-  blessRain, rainArea, plagueArea, igniteRadius, setWeather
+  blessRain, rainArea, plagueArea, igniteRadius, setWeather,
+  spawnBlackhole, dropTsar, meteorShower, spawnTsunami, eruptVolcano, goldRain
 } from './disasters.js';
-import { setSpeed, regenerateWorld, updateStats } from './world.js';
+import {
+  setSpeed, regenerateWorld, updateStats } from './world.js';
+import {
+  applyScale, cloneCreature, purifyAll, smiteMonsters, goldenAgeAll, convertFaction,
+  takeSnapshot, rewindSnapshot, toggleLaw
+} from './divine.js';
+import { findPowers100, findLifeEvent, runPower100, runLifeEvent } from '../compat/run.js';
 
 export const COMMAND_EXAMPLES = Object.freeze([
   '서울에 운석', '좀비 50', '드래곤 3마리', '핵폭탄', '세계대전', '평화',
@@ -119,8 +128,104 @@ export function parseCommand(text) {
   return { ok: true, intents, unmatched, suggestions: [] };
 }
 
+const KIND_WORDS = [
+  ['dragon', /드래곤|용(?:\s|\d|을|이|소환|등장)/],
+  ['elf', /엘프/], ['orc', /오크/], ['dwarf', /드워프/],
+  ['skeleton', /해골/], ['demon', /악마/], ['golem', /골렘/], ['angel', /천사/],
+  ['kraken', /크라켄/], ['ufo', /UFO|유에프오|외계인/i],
+  ['zombie', /좀비/], ['wolf', /늑대/], ['sheep', /양(?:\s|들|을|이|\d|한|두|세|네|다섯|열)|양\s*\d/],
+  ['murderer', /살인범|살인마/], ['hero', /영웅|용사|히어로/],
+  ['priest', /성직자|사제|예언자/], ['scholar', /학자|과학자/]
+];
+
 function matchClause(clause, body, location) {
   const t = clause;
+
+  /* ── 0-A. 이름 변경: "이름 XXX로 바꿔" / "이름을 XXX로" / "XXX라고 이름 지어" ── */
+  {
+    let name = null;
+    let m = t.match(/이름(?:을|이)?\s*([가-힣A-Za-z0-9]{1,24}?)(?:로|으로)\s*(?:바꿔|바꿔줘|변경|변경해|지어|해)/);
+    if (m) name = m[1];
+    if (!name) { m = t.match(/([가-힣A-Za-z0-9]{1,24}?)(?:라고|이라고)\s*(?:이름(?:을)?\s*(?:지어|붙여|해)|불러|부른)/); if (m) name = m[1]; }
+    if (!name) { m = t.match(/이름(?:을|이)?\s*[:：]?\s*([가-힣A-Za-z0-9]{1,24}?)(?:으로|로)\s*$/); if (m) name = m[1]; }
+    if (!name) { m = t.match(/이름(?:을|이)?\s*[:：]?\s*([가-힣A-Za-z0-9]{1,24})$/); if (m) name = m[1]; }
+    if (name) return { type: 'rename', name, text: t };
+  }
+
+  /* ── 0-B. 지정 이름 소환: "XXX라는 인간 생성", "XXX 이름의 영웅 소환", "드래곤 XXX 소환" ── */
+  {
+    let kind = null, name = null;
+    const m1 = t.match(/(?:^|\s)([가-힣A-Za-z0-9]{1,12}?)(?:이라는|라는|이란|이름의|이름으로)\s*(?:이름의\s*)?(?:([가-힣A-Za-z]+)\s*)?(?:생성|소환|만들|창조|등장|추가|태어)/);
+    if (m1) {
+      name = m1[1];
+      const w = m1[2] || t;
+      for (const [k, re] of KIND_WORDS) if (re.test(w) || re.test(t)) { kind = k; break; }
+      if (!kind) kind = 'human';
+    }
+    if (!name) {
+      const m2 = t.match(/(드래곤|엘프|오크|드워프|해골|악마|골렘|천사|크라켄|UFO|좀비|늑대|영웅)\s+([가-힣A-Za-z0-9]{1,12}?)\s*(?:소환|생성|등장|출현|투하|만들)/i);
+      if (m2) { kind = m2[1]; name = m2[2]; for (const [k, re] of KIND_WORDS) if (re.test(kind)) { kind = k; break; } }
+    }
+    if (!name) {
+      const m3 = t.match(/(?:이름이|이름은)\s*([가-힣A-Za-z0-9]{1,12})\s*인?\s*(인간|사람|주민|시민|영웅|드래곤|엘프|오크|드워프|천사|악마|골렘|크라켄|UFO|해골|좀비|양|늑대)?/i);
+      if (m3) { name = m3[1]; kind = 'human'; const w = m3[2] || ''; for (const [k, re] of KIND_WORDS) if (re.test(w)) { kind = k; break; } }
+    }
+    if (name) return { type: 'spawn', kind: kind || 'human', count: parseCount(body, 1, 50), name, location, text: t };
+  }
+
+  /* ── 0-C. 절대 권능 · 법칙 · 인구 배율 · 도시 건설 ── */
+  if (/(거대화|타이탄|거인으로|커지게|커다랗게)/.test(t)) return { type: 'divine', action: 'titan', text: t };
+  if (/(소인화|작아지게|작게 만들어|난쟁이로)/.test(t)) return { type: 'divine', action: 'tiny', text: t };
+  if (/(복제|클론)/.test(t)) return { type: 'divine', action: 'clone', count: parseCount(body, 3, 10), text: t };
+  if (/(전체\s*치유|모두\s*치유|전체\s*정화|정화|치유해|병을\s*고쳐|역병\s*치료)/.test(t)) return { type: 'divine', action: 'purifyAll', text: t };
+  if (/(괴물|몬스터|악당|좀비|악마|드래곤).*(다\s*없애|모조리\s*없애|소멸|쓸어|제거)|(괴물\s*소멸|몬스터\s*소멸|괴물\s*다\s*없애)/.test(t)) return { type: 'divine', action: 'smiteMonsters', text: t };
+  if (/(황금\s*시대)/.test(t)) return { type: 'divine', action: 'goldenAge', text: t };
+  if (/(스냅샷|저장해|저장해줘|세이브해|백업)/.test(t) && !/저장된|불러/.test(t)) return { type: 'divine', action: 'snapshot', text: t };
+  if (/(되돌려|되돌리|롤백|복원해|돌아가|타임머신)/.test(t)) return { type: 'divine', action: 'rewind', text: t };
+  if (/(왕국\s*세워|왕국\s*만들|국가\s*세워|새\s*나라|도시\s*만들|도시\s*세워|도시\s*생성|시티\s*생성|새\s*도시)/.test(t)) return { type: 'divine', action: 'foundCity', location, text: t };
+  if (/(이적|편입|개종시켜|다른\s*왕국으로|소속\s*바꿔)/.test(t)) return { type: 'divine', action: 'convertFaction', location, text: t };
+  {
+    // 세계 법칙 토글
+    const lawRules = [
+      ['peaceWorld', /(전쟁\s*금지|평화\s*법칙|전쟁\s*못\s*하게|전쟁\s*그만\s*법)/],
+      ['allImmortal', /(모두\s*불멸|전원\s*불멸|모든\s*사람\s*불멸|불멸\s*법칙)/],
+      ['noHunger', /(무한\s*식량|굶주림\s*없|배\s*안\s*고파)/],
+      ['infiniteResources', /(무한\s*자원|자원\s*무한|돈\s*무한)/],
+      ['friendlyMonsters', /(괴물\s*온순|몬스터\s*온순|괴물\s*순하게|괴물\s*안\s*공격)/],
+      ['turboGrowth', /(초고속\s*성장|빠른\s*성장|성장\s*2배|초고속\s*번식)/],
+      ['autoDisasters', /(자연\s*재난\s*(?:자동\s*)?(?:켜|끄|on|off|토글)|자동\s*재난)/i]
+    ];
+    for (const [id, re] of lawRules) {
+      if (re.test(t)) {
+        const off = /(?:끄|꺼|off|해제|금지)/.test(t) && id !== 'peaceWorld';
+        const on = /(?:켜|켜줘|on|걸어)/.test(t);
+        return { type: 'law', law: id, value: on ? true : off ? false : undefined, text: t };
+      }
+    }
+  }
+  if (/(전쟁\s*금지|금지)/.test(t) && /(전쟁)/.test(t)) return { type: 'law', law: 'peaceWorld', value: true, text: t };
+
+  /* ── 0-D. 인구 배율 조절: "인구 2배", "인구 절반", "인구 늘려" ── */
+  {
+    if (/(인구|주민|사람|백성)\s*(?:를|을)?\s*(?:2배|두\s*배|두배|세\s*배|3배|폭발|확\s*늘려|늘려|증가|늘|불려|불)/.test(t) && !/(\d+\s*(?:명|마리|개))/.test(t)) {
+      let factor = 2;
+      if (/세\s*배|3배/.test(t)) factor = 3;
+      return { type: 'popScale', factor, text: t };
+    }
+    if (/(인구|주민|사람|백성)\s*(?:를|을)?\s*(?:절반|반으로|반\s*줄|줄여|감소|줄|반)/.test(t) && !/(\d+\s*(?:명|마리|개))/.test(t)) {
+      return { type: 'popScale', factor: 0.5, text: t };
+    }
+  }
+  /* ── 0-E. 인구/생물 대량 생성: "인구 생성", "인구 50명 생성", "인구 100명" ── */
+  {
+    if (/(인구|주민|사람|시민|인간)\s*(?:를|을)?\s*(?:\d+\s*(?:명|마리|개)?\s*)?(?:생성|소환|추가|만들|창조|늘려|출산)/.test(t)
+      || /^(?:인구|주민)\s*\d+\s*(?:명)?$/.test(t)) {
+      const cnt = parseCount(body, 20, 300);
+      const sp = /엘프/.test(t) ? 'elf' : /오크/.test(t) ? 'orc' : /드워프/.test(t) ? 'dwarf' : 'human';
+      return { type: 'spawn', kind: sp, count: cnt, location, text: t };
+    }
+    if (/(인구|주민)\s*\d+\s*(?:명|마리)?\s*$/.test(t)) return { type: 'spawn', kind: 'human', count: parseCount(body, 20, 300), location, text: t };
+  }
 
   /* ── 1. 새 맵 프리셋 & 초기화 ── */
   {
@@ -201,7 +306,7 @@ function matchClause(clause, body, location) {
     return { type: 'spawn', kind: 'dragon', count: parseCount(body, 1, 20), location, text: t };
   }
   if (/좀비/.test(t)) {
-    return { type: 'spawn', kind: 'zombie', count: parseCount(body, 10, 150), location, text: t };
+    return { type: 'spawn', kind: 'zombie', count: parseCount(body, 10, 200), location, text: t };
   }
   if (/(살인범|살인마|연쇄\s*살인|흉악범|악당|사이코|미치광이)/.test(t)) {
     return { type: 'spawn', kind: 'murderer', count: parseCount(body, 1, 10), location, text: t };
@@ -216,13 +321,24 @@ function matchClause(clause, body, location) {
     return { type: 'spawn', kind: 'scholar', count: parseCount(body, 2, 20), location, text: t };
   }
   if (/늑대/.test(t)) {
-    return { type: 'spawn', kind: 'wolf', count: parseCount(body, 4, 40), location, text: t };
+    return { type: 'spawn', kind: 'wolf', count: parseCount(body, 4, 60), location, text: t };
   }
   if (/(^|\s)양(\s|들|을|이|소환|놓|풀|\d|한|두|세|네|다섯|열)|양\s*\d/.test(t)) {
-    return { type: 'spawn', kind: 'sheep', count: parseCount(body, 5, 60), location, text: t };
+    return { type: 'spawn', kind: 'sheep', count: parseCount(body, 5, 100), location, text: t };
   }
+  /* 새 종족 (엘프·오크·드워프) */
+  if (/엘프/.test(t)) return { type: 'spawn', kind: 'elf', count: parseCount(body, 8, 200), location, text: t };
+  if (/오크/.test(t)) return { type: 'spawn', kind: 'orc', count: parseCount(body, 8, 200), location, text: t };
+  if (/드워프/.test(t)) return { type: 'spawn', kind: 'dwarf', count: parseCount(body, 8, 200), location, text: t };
+  /* 보스·괴수 */
+  if (/해골/.test(t)) return { type: 'spawn', kind: 'skeleton', count: parseCount(body, 6, 120), location, text: t };
+  if (/악마/.test(t)) return { type: 'spawn', kind: 'demon', count: parseCount(body, 1, 30), location, text: t };
+  if (/골렘/.test(t)) return { type: 'spawn', kind: 'golem', count: parseCount(body, 1, 20), location, text: t };
+  if (/천사/.test(t)) return { type: 'spawn', kind: 'angel', count: parseCount(body, 1, 30), location, text: t };
+  if (/크라켄/.test(t)) return { type: 'spawn', kind: 'kraken', count: parseCount(body, 1, 10), location, text: t };
+  if (/UFO|유에프오|외계인/i.test(t)) return { type: 'spawn', kind: 'ufo', count: parseCount(body, 1, 15), location, text: t };
   if (/(인간|사람|주민|시민|남자|여자|백성|인류)/.test(t)) {
-    return { type: 'spawn', kind: 'human', count: parseCount(body, 5, 100), location, text: t };
+    return { type: 'spawn', kind: 'human', count: parseCount(body, 5, 300), location, text: t };
   }
 
   /* ── 6. 축복 · 권능 ── */
@@ -254,7 +370,7 @@ function matchClause(clause, body, location) {
     return { type: 'civ', action: 'techup', text: t };
   }
   if (/(인구\s*(2배|두\s*배|폭발|늘|증가|불)|인구를\s*늘|주민\s*늘|사람\s*더)/.test(t)) {
-    return { type: 'civ', action: 'population', text: t };
+    return { type: 'popScale', factor: 2, text: t };
   }
 
   /* ── 8. 이동 ── */
@@ -262,6 +378,32 @@ function matchClause(clause, body, location) {
     return { type: 'focus', location, text: t };
   }
 
+  /* ── 9. 신의 권능 100 · 인생 사건 240 (v2 데이터) ── */
+  {
+    const pw = findPowers100(t);
+    if (pw.length) {
+      const best = pw[0];
+      if (t.includes(best.power.name) || best.score >= 2) return { type: 'power100', n: best.power.n, arg: extractArg(t, best.power), location, text: t };
+    }
+    const le = findLifeEvent(t);
+    if (le && (t.includes(le.event.name) || le.score >= 3)) return { type: 'lifeEvent', id: le.event.id, location, text: t };
+  }
+
+  return null;
+}
+
+/* 권능 인자 추출 (하늘 문구·달 색 등) */
+function extractArg(t, power) {
+  const quotes = t.match(/["'“”‘’「」]([^"'“”‘’「」]{1,30})["'“”‘’「」]/);
+  if (quotes) return quotes[1].trim();
+  if (power && power.n === 84) {
+    const rest = t.replace(/하늘에/g, '').replace(/거대한/g, '').replace(/(?:문구|글씨|글자|문자)/g, '').replace(/^(?:띄워|써|보여)\s*/, '').trim();
+    if (rest) return rest.slice(0, 24);
+  }
+  if (power && power.n === 85) {
+    const hex = t.match(/#[0-9a-fA-F]{6}/);
+    if (hex) return hex[0];
+  }
   return null;
 }
 
@@ -278,6 +420,15 @@ export function resolveLocation(world, rawLoc, ctx = {}) {
     if (/^(서울|수도|왕도|수도권|수도시|캐피탈|서울시)$/.test(clean) && ks.length) {
       const biggest = ks.slice().sort((a, b) => (b.territoryCount || 0) - (a.territoryCount || 0))[0];
       return { x: biggest.capitalX + 0.5, y: biggest.capitalY + 0.5, label: `${biggest.name} 수도`, found: true };
+    }
+    if (/(가장큰|최대|제일큰|큰)왕국/.test(clean) || /^(왕국|제국|문명)$/.test(clean)) {
+      if (ks.length) {
+        const biggest = ks.slice().sort((a, b) => getKingdomPopulation(world, b) - getKingdomPopulation(world, a))[0];
+        return { x: biggest.capitalX + 0.5, y: biggest.capitalY + 0.5, label: biggest.name, found: true };
+      }
+    }
+    if (/(화면|여기|중앙|카메라)/.test(clean) && ctx && ctx.at) {
+      return { x: ctx.at.x, y: ctx.at.y, label: '화면 중심', found: true };
     }
     const c = world.creatures.find((cc) => cc.name === clean || cc.name.includes(clean));
     if (c) return { x: c.x, y: c.y, label: c.name, found: true };
@@ -465,8 +616,140 @@ function runIntent(world, intent, ctx) {
       if (typeof ctx.focus === 'function') ctx.focus(loc.x, loc.y);
       return { ok: true, reply: `📍 ${loc.label}(으)로 시선을 옮겼다!` };
     }
+    case 'rename': return runRename(world, intent, ctx);
+    case 'popScale': return runPopScale(world, intent, ctx);
+    case 'divine': return runDivine(world, intent, ctx);
+    case 'law': {
+      const r = toggleLaw(world, intent.law, intent.value);
+      return { ok: r.ok, reply: r.ok ? `⚖️ ${r.message}` : r.message };
+    }
+    case 'power100': {
+      const target = targetFromCtx(world, ctx, intent.location);
+      const r = runPower100(world, intent.n, target, intent.arg);
+      return { ok: !!(r && r.ok), reply: (r && r.message) || '권능을 발동했다.', result: r };
+    }
+    case 'lifeEvent': {
+      const sel = ctx && ctx.selection ? ctx.selection : null;
+      const r = runLifeEvent(world, intent.id, sel);
+      return { ok: !!(r && r.ok), reply: (r && r.message) || '사건이 일어났다.', result: r };
+    }
     default:
       return { ok: false, reply: '' };
+  }
+}
+
+function targetFromCtx(world, ctx, location) {
+  const sel = ctx && ctx.selection;
+  if (sel && sel.type && sel.id) {
+    if (sel.type === 'creature') return { kind: 'human', id: sel.id };
+    if (sel.type === 'kingdom') return { kind: 'country', id: sel.id };
+  }
+  if (location) {
+    const clean = String(location).replace(/\s+/g, '');
+    const k = world.kingdoms.find((kk) => kk.name === clean || kk.name.includes(clean));
+    if (k) return { kind: 'country', id: k.id };
+  }
+  return null;
+}
+
+/* ── 이름 변경 ── */
+function runRename(world, intent, ctx) {
+  let c = null;
+  if (ctx && ctx.selectedId) c = findCreature(world, ctx.selectedId);
+  if (!c && world.player && world.player.active) c = findCreature(world, world.player.creatureId);
+  if (!c && ctx && ctx.selection && ctx.selection.type === 'creature') c = findCreature(world, ctx.selection.id);
+  if (!c) return { ok: false, reply: '✏️ 이름을 바꿀 주민을 먼저 선택하거나, 빙의 중에 말해 주세요.' };
+  const clean = String(intent.name || '').replace(/[\s]+/g, ' ').trim().slice(0, 24);
+  if (!clean) return { ok: false, reply: '✏️ 이름이 비어 있어요. 1~24자로 불러 주세요.' };
+  const old = c.name;
+  c.name = clean;
+  addLifeEvent(world, c, `✏️ 이름이 '${old}'에서 '${clean}'(으)로 바뀌었다`);
+  addHistory(world, { type: 'event', text: `✏️ '${old}'의 이름이 '${clean}'(으)로 바뀌었다`, x: c.x, y: c.y, importance: 'minor' });
+  addEffect(world, { type: 'ring', x: c.x, y: c.y, radius: 1.6, dur: 0.6, color: '#ffd75e' });
+  emitSfx(world, 'chime');
+  return { ok: true, reply: `✏️ '${old}' → '${clean}' 이름을 바꿨다!`, renamedId: c.id };
+}
+
+/* ── 인구 배율 (2배 / 절반 / 늘려 / 줄여) ── */
+function runPopScale(world, intent, ctx) {
+  const mentioned = findMentionedKingdoms(world, intent.text || '');
+  let targets = mentioned.length ? mentioned : world.kingdoms.slice();
+  const factor = intent.factor || 2;
+  let before = 0, after = 0, capped = false;
+  for (const k of targets) {
+    const list = world.creatures.filter((c) => c.kind === 'human' && c.kingdomId === k.id && !c.dead);
+    const cur = list.length;
+    const want = Math.max(0, Math.round(cur * factor));
+    before += cur;
+    let actual = cur;
+    if (want > cur) {
+      const room = Math.max(0, MAX_CREATURES - world.creatures.length);
+      const add = Math.min(want - cur, room, 80);
+      if (add < want - cur) capped = true;
+      const r = spawnHumans(world, k.capitalX + 0.5, k.capitalY + 0.5, add);
+      actual += (r.spawned ? r.spawned.length : add);
+    } else if (want < cur) {
+      const removable = list.filter((c) => c.role !== 'king');
+      const del = Math.min(cur - want, removable.length);
+      // 뒤섞어서 제거
+      for (let i = removable.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = removable[i]; removable[i] = removable[j]; removable[j] = t; }
+      for (let i = 0; i < del; i++) killCreature(world, removable[i], 'fade', { absolute: true });
+      actual -= del;
+    }
+    after += actual;
+  }
+  if (!targets.length) return { ok: false, reply: '👥 인구를 바꿀 왕국이 없어요.' };
+  const delta = after - before;
+  const word = factor > 1 ? `${factor}배` : '절반';
+  addHistory(world, { type: 'kingdom', text: `👥 신의 명령으로 인구가 ${word}(으)로 바뀌었다 (${before} → ${after}명)`, x: world.kingdoms[0].capitalX, y: world.kingdoms[0].capitalY, importance: 'minor' });
+  addEffect(world, { type: 'ring', x: world.kingdoms[0].capitalX + 0.5, y: world.kingdoms[0].capitalY + 0.5, radius: 4, dur: 0.7, color: '#7dff9a' });
+  return {
+    ok: true,
+    reply: `👥 인구 ${word}! 주민 ${before}명 → ${after}명 (${delta >= 0 ? '+' : ''}${delta}명)${capped ? ` ⚠️ 개체 수 상한(${MAX_CREATURES})에 닿아 일부만 생성` : ''}`
+  };
+}
+
+/* ── 절대 권능 (거대화·소인화·복제·건국·정화·괴물소멸·황금시대·이적·스냅샷) ── */
+function runDivine(world, intent, ctx) {
+  const loc = resolveLocation(world, intent.location, ctx);
+  const pickTarget = () => {
+    let c = ctx && ctx.selectedId ? findCreature(world, ctx.selectedId) : null;
+    if (!c && world.player && world.player.active) c = findCreature(world, world.player.creatureId);
+    if (!c && ctx && ctx.selection && ctx.selection.type === 'creature') c = findCreature(world, ctx.selection.id);
+    if (!c) c = nearestCreature(world, loc.x, loc.y, 3.2, (o) => !o.dead) || nearestCreature(world, loc.x, loc.y, 30, (o) => !o.dead);
+    return c;
+  };
+  switch (intent.action) {
+    case 'titan':
+    case 'tiny': {
+      const c = pickTarget();
+      if (!c) return { ok: false, reply: '🗿 크기를 바꿀 생물이 없어요.' };
+      const r = applyScale(world, c, intent.action);
+      return { ok: r.ok, reply: r.message };
+    }
+    case 'clone': {
+      const c = pickTarget();
+      if (!c) return { ok: false, reply: '🧬 복제할 생물이 없어요.' };
+      const r = cloneCreature(world, c, intent.count || 3);
+      return { ok: r.ok, reply: r.message };
+    }
+    case 'purifyAll': { const r = purifyAll(world); return { ok: r.ok, reply: r.message }; }
+    case 'smiteMonsters': { const r = smiteMonsters(world); return { ok: r.ok, reply: r.message }; }
+    case 'goldenAge': { const r = goldenAgeAll(world); return { ok: true, reply: `🌟 황금 시대! 왕국 ${r.kingdoms}곳 최고 시대 도약 · ${r.people}명 축복` }; }
+    case 'snapshot': { const r = takeSnapshot(world); return { ok: r.ok, reply: r.message }; }
+    case 'rewind': { const r = rewindSnapshot(world); return { ok: r.ok, reply: r.message }; }
+    case 'foundCity': {
+      const k = foundCityInstant(world, loc.x, loc.y);
+      if (!k) return { ok: false, reply: '🏙️ 이 위치에는 왕국을 세울 수 없어요.' };
+      return { ok: true, reply: `🏙️ 새 왕국 '${k.name}'이(가) 즉시 완성되었다! (주민 12명 · 건물 10여 채 · ★${loc.label})` };
+    }
+    case 'convertFaction': {
+      const c = pickTarget();
+      if (!c || c.kind !== 'human') return { ok: false, reply: '🔄 이적시킬 주민이 없어요.' };
+      const r = convertFaction(world, c);
+      return { ok: r.ok, reply: r.message };
+    }
+    default: return { ok: false, reply: '' };
   }
 }
 
@@ -549,50 +832,99 @@ function runSpawn(world, intent, ctx) {
   switch (intent.kind) {
     case 'human': {
       const r = spawnHumans(world, x, y, count);
+      const made = r.spawned ? r.spawned.length : 0;
+      if (intent.name) {
+        const c = (r.spawned || [])[0];
+        if (c) { c.name = intent.name; addLifeEvent(world, c, `✏️ 신이 이름을 지어 주었다: '${intent.name}'`); }
+      }
       const verb = r.joined ? `${r.kingdom.name}에 합류` : `새 왕국 '${r.kingdom.name}' 건국`;
+      const capNote = r.capped ? ` ⚠️ 개체 수 상한(${MAX_CREATURES})으로 ${made}명만 생성` : '';
       return {
-        ok: true, spawnResult: r,
-        reply: `🧑 ${loc.label}에 인간 ${count}명을 만들었다! (${verb})${missNote}`
+        ok: true, spawnResult: r, spawnedCount: made,
+        reply: `${intent.name ? `🧑 '${intent.name}' 포함 ` : ''}${loc.label}에 인간 ${made}명을 만들었다! (${verb})${capNote}${missNote}`
       };
     }
+    case 'elf': case 'orc': case 'dwarf': {
+      const sp = SPECIES[b_kind(intent.kind)];
+      const r = spawnSpeciesGroup(world, x, y, intent.kind, count);
+      const made = r.spawned ? r.spawned.length : 0;
+      if (intent.name && r.spawned && r.spawned[0]) r.spawned[0].name = intent.name;
+      const verb = r.joined ? `${r.kingdom.name}에 합류` : `새 왕국 '${r.kingdom.name}' 건국`;
+      const capNote = r.capped ? ` ⚠️ 개체 수 상한(${MAX_CREATURES})으로 ${made}명만 생성` : '';
+      return { ok: true, spawnResult: r, spawnedCount: made, reply: `${sp.emoji} ${loc.label}에 ${sp.name} ${made}명을 만들었다! (${verb})${capNote}${missNote}` };
+    }
     case 'sheep': {
-      spawnSheepGroup(world, x, y, count);
-      return { ok: true, reply: `🐑 ${loc.label}에 양 ${count}마리를 풀어놓았다!${missNote}` };
+      const r = spawnSheepGroup(world, x, y, count);
+      return { ok: true, reply: `🐑 ${loc.label}에 양 ${r.length}마리를 풀어놓았다!${r.capped ? ' (상한 도달)' : ''}${missNote}` };
     }
     case 'wolf': {
-      spawnWolfGroup(world, x, y, count);
-      return { ok: true, reply: `🐺 ${loc.label}에 늑대 ${count}마리가 나타났다!${missNote}` };
+      const r = spawnWolfGroup(world, x, y, count);
+      return { ok: true, reply: `🐺 ${loc.label}에 늑대 ${r.length}마리가 나타났다!${r.capped ? ' (상한 도달)' : ''}${missNote}` };
     }
     case 'zombie': {
-      spawnZombieGroup(world, x, y, count);
-      addHistory(world, { type: 'plague', text: `좀비 ${count}마리가 ${loc.label}에 출몰했다!`, x, y, importance: count >= 20 ? 'major' : 'minor' });
+      const r = spawnZombieGroup(world, x, y, count);
+      addHistory(world, { type: 'plague', text: `좀비 ${r.length}마리가 ${loc.label}에 출몰했다!`, x, y, importance: r.length >= 20 ? 'major' : 'minor' });
       emitSfx(world, 'roar');
-      return { ok: true, reply: `🧟 ${loc.label}에 좀비 ${count}마리를 소환했다! 물린 주민은 좀비가 된다!${missNote}` };
+      return { ok: true, reply: `🧟 ${loc.label}에 좀비 ${r.length}마리를 소환했다! 물린 주민은 좀비가 된다!${r.capped ? ' (상한 도달)' : ''}${missNote}` };
     }
     case 'dragon': {
-      spawnDragonGroup(world, x, y, count);
-      return { ok: true, reply: `🐉 ${loc.label} 하늘에 드래곤 ${count}마리가 나타났다! 마을을 불태운다!${missNote}` };
+      const r = spawnDragonGroup(world, x, y, count);
+      if (intent.name && r[0]) r[0].name = intent.name;
+      return { ok: true, reply: `🐉 ${loc.label} 하늘에 드래곤 ${r.length}마리가 나타났다!${intent.name ? ` ('${intent.name}')` : ''} 마을을 불태운다!${missNote}` };
+    }
+    case 'skeleton': case 'demon': case 'golem': case 'angel': case 'kraken': case 'ufo': {
+      const r = spawnMonsterGroup(world, intent.kind, x, y, count, intent.name ? { name: intent.name } : {});
+      const label = { skeleton: '💀 해골 군단', demon: '😈 악마', golem: '🗿 거대 골렘', angel: '😇 천사', kraken: '🐙 크라켄', ufo: '🛸 UFO' }[intent.kind];
+      if (intent.kind === 'angel') {
+        for (const a of r) { a.workTimer = 0; }
+      }
+      return { ok: true, spawnResult: r, reply: `${label} ${r.length}마리를 ${loc.label}에 소환했다!${intent.name ? ` ('${intent.name}')` : ''}${r.capped ? ' (상한)' : ''}${missNote}` };
     }
     case 'murderer': {
       const out = [];
-      for (let i = 0; i < count; i++) out.push(spawnMurderer(world, x + jitter(world, 0, 0, 2).x - x, y + jitter(world, 0, 0, 2).y - y));
-      return { ok: true, reply: `🔪 ${loc.label}에 살인범 ${count}명이 출몰했다!${missNote}` };
+      for (let i = 0; i < Math.min(count, 30); i++) {
+        const c = spawnMurderer(world, x + (Math.random() - 0.5) * 4, y + (Math.random() - 0.5) * 4);
+        if (intent.name && i === 0) c.name = intent.name;
+        out.push(c);
+      }
+      return { ok: true, reply: `🔪 ${loc.label}에 살인범 ${out.length}명이 출몰했다!${missNote}` };
     }
     case 'hero': {
-      for (let i = 0; i < count; i++) spawnHero(world, x + (Math.random() - 0.5) * 3, y + (Math.random() - 0.5) * 3);
-      return { ok: true, reply: `🦸 ${loc.label}에 영웅 ${count}명이 등장했다! 좀비·드래곤·살인범을 사냥한다!${missNote}` };
+      let n = 0;
+      for (let i = 0; i < Math.min(count, 30); i++) {
+        if (world.creatures.length > MAX_CREATURES) break;
+        const c = spawnHero(world, x + (Math.random() - 0.5) * 3, y + (Math.random() - 0.5) * 3);
+        if (intent.name && i === 0) c.name = intent.name;
+        if (intent.name && i === 0) { c.title = '영웅'; }
+        n++;
+      }
+      return { ok: true, reply: `🦸 ${loc.label}에 영웅 ${n}명이 등장했다!${intent.name ? ` ('${intent.name}')` : ''} 좀비·드래곤·살인범을 사냥한다!${missNote}` };
     }
     case 'priest': {
-      for (let i = 0; i < count; i++) spawnPriest(world, x + (Math.random() - 0.5) * 3, y + (Math.random() - 0.5) * 3);
-      return { ok: true, reply: `🙏 ${loc.label}에 성직자 ${count}명이 나타났다!` };
+      let n = 0;
+      for (let i = 0; i < Math.min(count, 30); i++) {
+        if (world.creatures.length > MAX_CREATURES) break;
+        const c = spawnPriest(world, x + (Math.random() - 0.5) * 3, y + (Math.random() - 0.5) * 3);
+        if (intent.name && i === 0) c.name = intent.name;
+        n++;
+      }
+      return { ok: true, reply: `🙏 ${loc.label}에 성직자 ${n}명이 나타났다!` };
     }
     case 'scholar': {
-      for (let i = 0; i < count; i++) spawnScholar(world, x + (Math.random() - 0.5) * 3, y + (Math.random() - 0.5) * 3);
-      return { ok: true, reply: `🎓 ${loc.label}에 학자 ${count}명이 나타났다!` };
+      let n = 0;
+      for (let i = 0; i < Math.min(count, 30); i++) {
+        if (world.creatures.length > MAX_CREATURES) break;
+        const c = spawnScholar(world, x + (Math.random() - 0.5) * 3, y + (Math.random() - 0.5) * 3);
+        if (intent.name && i === 0) c.name = intent.name;
+        n++;
+      }
+      return { ok: true, reply: `🎓 ${loc.label}에 학자 ${n}명이 나타났다!` };
     }
     default: return { ok: false, reply: '' };
   }
 }
+
+function b_kind(k) { return SPECIES[k] ? k : 'human'; }
 
 function runCiv(world, intent, ctx) {
   const text = intent.text || '';

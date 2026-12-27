@@ -1,9 +1,9 @@
 {
   "name": "god-the-last-authority",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "private": true,
   "type": "module",
-  "description": "GOD: THE LAST AUTHORITY v3.0.0 — WorldBox Plus Edition. 60FPS HTML5 Canvas 2D 탑다운 샌드박스: 자율 문명 AI·전쟁·좀비 감염·드래곤 레이드·재난 VFX·주민 인스펙터·직접 조종(빙의)·신의 말씀 자연어 명령·IndexedDB 자동 저장·PWA.",
+  "description": "GOD: THE LAST AUTHORITY v3.1.0 — WorldBox Plus Mega Expansion. 60FPS HTML5 Canvas 2D 탑다운 샌드박스: 종족 4종·보스 괴수 6종·광기 재난·항구/범선·외교·직접 조종 RPG·신의 권능 100·인생 사건 240·세계 법칙·절대 권능·신의 말씀 자연어 명령·IndexedDB 자동 저장·PWA.",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
