@@ -1,0 +1,16 @@
+{
+  "name": "god-the-last-authority",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "GOD: THE LAST AUTHORITY v1.0.0 — 3D 신 시뮬레이션 게임 (PHASE 1~7 통합). Three.js r169 로컬 벤더 + 순수 ES Module. 지구·인간·문명·신의 권능·인간 시점 3D·역사/종교/과학/외교·IndexedDB 저장·PWA.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "serve": "python3 -m http.server 8080",
+    "check": "node scripts/check.mjs",
+    "test": "node scripts/test.mjs",
+    "verify": "node scripts/check.mjs && node scripts/test.mjs"
+  }
+}

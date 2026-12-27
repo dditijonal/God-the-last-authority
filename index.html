@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="GOD" />
+  <meta name="theme-color" content="#05070d" />
+  <meta name="description" content="GOD: THE LAST AUTHORITY v1.0.0 — 3D 신 시뮬레이션 게임 (PHASE 1~7 통합). 지구·인간·문명·신의 절대 권능·인간 시점 3D·역사·IndexedDB 저장." />
+  <title>GOD: THE LAST AUTHORITY — v1.0.0</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+<div id="app">
+  <!-- 3D 캔버스 (지구 / 인간 시점 공용) -->
+  <canvas id="globe-canvas"></canvas>
+  <div id="vignette-overlay" aria-hidden="true"></div>
+  <div id="lightning-overlay" aria-hidden="true"></div>
+
+  <!-- ── 로딩 화면 ── -->
+  <section id="loading-screen" class="screen">
+    <div class="loading-glyph">☉</div>
+    <h1 class="loading-title">GOD<span>:</span> THE LAST AUTHORITY</h1>
+    <p class="loading-sub">PHASE 1–7 통합 · v1.0.0</p>
+    <div class="loading-bar"><div id="loading-fill"></div></div>
+    <p id="loading-text">세계를 준비하는 중...</p>
+  </section>
+
+  <!-- ── 치명 오류 화면 ── -->
+  <section id="fatal-screen" class="screen hidden">
+    <div class="loading-glyph">⚠</div>
+    <h2>3D 지구를 시작할 수 없습니다</h2>
+    <p id="fatal-text"></p>
+    <p class="fatal-hint">iPadOS 15 이상의 Safari(WebGL2 지원)에서 열어 주세요.</p>
+  </section>
+
+  <!-- ── 상단 바 ── -->
+  <header id="topbar" class="bar">
+    <div class="top-left">
+      <div class="brand">GOD<span>:</span> THE LAST AUTHORITY</div>
+      <div class="clock-wrap">
+        <span id="clock-date">2026년 01월 01일</span>
+        <span id="clock-time">00:00:00</span>
+        <span id="clock-speed-badge" class="mini-badge">1x</span>
+      </div>
+    </div>
+    <div class="top-stats">
+      <div class="stat"><span class="stat-label">세계 인구</span><span id="stat-pop" class="stat-value">0</span></div>
+      <div class="stat"><span class="stat-label">국가</span><span id="stat-countries" class="stat-value">0</span></div>
+      <div class="stat"><span class="stat-label">도시</span><span id="stat-cities" class="stat-value">0</span></div>
+      <div class="stat"><span class="stat-label">주요 인물</span><span id="stat-humans" class="stat-value">0</span></div>
+      <div class="stat"><span class="stat-label">신앙도</span><span id="stat-faith" class="stat-value">0</span></div>
+      <div class="stat"><span class="stat-label">시대</span><span id="stat-era" class="stat-value">현대</span></div>
+    </div>
+    <div class="top-right">
+      <span id="badge-fps" class="badge">-- FPS</span>
+      <span id="badge-quality" class="badge">화질 --</span>
+      <span id="badge-renderer" class="badge">WebGL2</span>
+      <span id="badge-save" class="badge">저장 확인 중</span>
+      <button id="btn-left-toggle" class="icon-btn" data-action="toggle-left" aria-label="좌측 패널 접기">◧</button>
+      <button id="btn-right-toggle" class="icon-btn" data-action="toggle-right" aria-label="우측 패널 접기">◨</button>
+    </div>
+  </header>
+
+  <!-- ── 좌측 패널 ── -->
+  <aside id="left-panel" class="panel panel-left">
+    <div class="panel-tabs" id="left-tabs">
+      <button class="tab-btn active" data-action="left-tab" data-tab="summary">세계 요약</button>
+      <button class="tab-btn" data-action="left-tab" data-tab="countries">국가</button>
+      <button class="tab-btn" data-action="left-tab" data-tab="cities">도시</button>
+      <button class="tab-btn" data-action="left-tab" data-tab="humans">인간</button>
+      <button class="tab-btn" data-action="left-tab" data-tab="history">역사 기록</button>
+    </div>
+    <div class="panel-body" id="left-body">
+      <div id="left-summary" class="tab-pane active" data-pane="summary"></div>
+      <div id="left-countries" class="tab-pane" data-pane="countries"></div>
+      <div id="left-cities" class="tab-pane" data-pane="cities"></div>
+      <div id="left-humans" class="tab-pane" data-pane="humans">
+        <div class="search-row">
+          <input id="human-search" type="search" placeholder="이름·직업·도시 검색" autocomplete="off" />
+          <select id="human-filter">
+            <option value="alive">생존</option>
+            <option value="all">전체</option>
+            <option value="leaders">지도자</option>
+            <option value="dead">사망</option>
+          </select>
+        </div>
+        <div id="human-list" class="list"></div>
+      </div>
+      <div id="left-history" class="tab-pane" data-pane="history">
+        <div id="history-filters" class="chip-row wrap"></div>
+        <div id="history-list" class="list"></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ── 우측 패널 ── -->
+  <aside id="right-panel" class="panel panel-right">
+    <div class="panel-tabs" id="right-tabs">
+      <button class="tab-btn active" data-action="right-tab" data-tab="selection">선택 정보</button>
+      <button class="tab-btn" data-action="right-tab" data-tab="human">인간 정보</button>
+      <button class="tab-btn" data-action="right-tab" data-tab="country">국가 정보</button>
+      <button class="tab-btn" data-action="right-tab" data-tab="powers">신의 권능</button>
+      <button class="tab-btn" data-action="right-tab" data-tab="settings">설정</button>
+    </div>
+    <div class="panel-body" id="right-body">
+      <div id="right-selection" class="tab-pane active" data-pane="selection"></div>
+      <div id="right-human" class="tab-pane" data-pane="human"></div>
+      <div id="right-country" class="tab-pane" data-pane="country"></div>
+      <div id="right-powers" class="tab-pane" data-pane="powers"></div>
+      <div id="right-settings" class="tab-pane" data-pane="settings"></div>
+    </div>
+  </aside>
+
+  <!-- ── 하단 바 ── -->
+  <footer id="bottombar" class="bar">
+    <div class="speed-group" id="speed-buttons">
+      <button class="speed-btn" data-action="set-speed" data-speed="0">⏸ 정지</button>
+      <button class="speed-btn" data-action="set-speed" data-speed="1">1x</button>
+      <button class="speed-btn" data-action="set-speed" data-speed="2">2x</button>
+      <button class="speed-btn" data-action="set-speed" data-speed="5">5x</button>
+      <button class="speed-btn" data-action="set-speed" data-speed="10">10x</button>
+      <button class="speed-btn" data-action="set-speed" data-speed="100">100x</button>
+    </div>
+    <div class="bottom-group">
+      <button id="btn-rotation" class="chip-btn active" data-action="toggle-rotation">🌍 자전 ON</button>
+      <button id="btn-reset-view" class="chip-btn" data-action="reset-view">🎯 시점 복귀</button>
+      <button id="btn-observe" class="chip-btn" data-action="toggle-observe">👁 관찰 모드</button>
+      <button id="btn-human-view" class="chip-btn" data-action="enter-human-view">🚶 인간 시점</button>
+    </div>
+    <div id="lod-indicator" class="lod-indicator">LOD --</div>
+  </footer>
+
+  <!-- ── 토스트 ── -->
+  <div id="toast-container" aria-live="polite"></div>
+
+  <!-- ── 인간 시점 HUD (PHASE 5) ── -->
+  <div id="human-view-hud">
+    <div id="hv-top">
+      <div id="hv-info-card"></div>
+      <button id="hv-exit" class="chip-btn danger" data-action="exit-human-view">✝ 신의 시점으로 복귀</button>
+    </div>
+    <div id="hv-dialog" class="hidden">
+      <div id="hv-dialog-name"></div>
+      <div id="hv-dialog-text"></div>
+      <button class="btn-small" data-action="close-dialog">닫기</button>
+    </div>
+    <div id="hv-prompt"></div>
+    <div id="hv-joystick" aria-label="이동 조이스틱"><div id="hv-joystick-knob"></div></div>
+    <div id="hv-actions">
+      <button class="hv-btn" data-action="hv-jump">점프</button>
+      <button class="hv-btn primary" data-action="hv-interact">상호작용</button>
+      <button class="hv-btn" data-action="hv-view">시점 전환</button>
+    </div>
+    <div id="hv-hint">드래그: 시점 회전 · WASD/방향키: 이동 · Space: 점프 · E: 상호작용 · V: 시점 전환</div>
+  </div>
+
+  <!-- ── 확인 모달 ── -->
+  <div id="modal-backdrop" class="hidden">
+    <div id="modal" role="dialog" aria-modal="true">
+      <h3 id="modal-title"></h3>
+      <p id="modal-text"></p>
+      <div class="modal-actions">
+        <button id="modal-cancel" class="btn-ghost" data-action="modal-cancel">취소</button>
+        <button id="modal-confirm" class="btn-primary" data-action="modal-confirm">확인</button>
+      </div>
+    </div>
+  </div>
+</div>
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>
