@@ -1,5 +1,5 @@
 /* ============================================================
-   GOD: THE LAST AUTHORITY — v1.0.0
+   GOD: THE LAST AUTHORITY — v2.0.0
    검은색 · 짙은 남색 · 은은한 금색 전략 게임 UI
    iPad Pro 11인치(Safari) 가로/세로 대응 · Safe Area · 멀티터치
    ============================================================ */
@@ -520,4 +520,192 @@ button.active { border-color: var(--gold) !important; box-shadow: 0 0 0 1px rgba
 /* 가로 낮은 화면 (iPad 가로) — 패널 여유 확보 */
 @media (min-width: 1025px) and (orientation: landscape) {
   .top-stats { gap: 18px; }
+}
+
+/* ============================================================
+   v2.0.0 — UI 대폭 단순화 (슬림 HUD · 단일 하단 독 · 신의 말씀 · 가이드 모달)
+   ============================================================ */
+:root { --top-h: 44px; --bottom-h: 48px; }
+
+/* 슬림 1줄 상단 HUD */
+#topbar.slim { gap: 8px; height: calc(var(--top-h) + env(safe-area-inset-top)); }
+.brand-mini { font-size: 10px; letter-spacing: 1.4px; color: var(--gold-dim); font-weight: 800; white-space: nowrap; flex-shrink: 0; }
+.brand-mini span { color: var(--gold); }
+.hud-line { flex: 1; display: flex; align-items: center; justify-content: center; gap: 9px; min-width: 0; overflow: hidden; white-space: nowrap; font-size: 11px; }
+.hud-line #clock-date { font-size: 12px; }
+.hud-line #clock-time { font-size: 12px; }
+.hud-stat { color: var(--text-dim); font-size: 11px; }
+.hud-stat b { color: #f4ecd8; font-weight: 700; font-variant-numeric: tabular-nums; }
+.hud-sep { width: 1px; height: 14px; background: rgba(214, 178, 95, 0.25); }
+#btn-sound, #btn-guide { font-weight: 800; }
+
+/* 단일 하단 컨트롤 독 (중앙 플로팅 필) */
+#bottombar.dock {
+  left: 50%; right: auto; transform: translateX(-50%);
+  bottom: max(8px, env(safe-area-inset-bottom));
+  height: auto; width: max-content; max-width: calc(100vw - 16px);
+  padding: 6px 10px; border-radius: 999px;
+  border: 1px solid rgba(214, 178, 95, 0.3);
+  background: rgba(6, 12, 26, 0.86);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.55);
+  justify-content: center; gap: 5px;
+  overflow: visible;
+}
+#bottombar .speed-btn { padding: 7px 11px; border-radius: 999px; border: 1px solid var(--line-soft); background: rgba(14, 26, 51, 0.7); min-width: 38px; }
+.dock-btn { padding: 7px 13px; border-radius: 999px; border: 1px solid rgba(214, 178, 95, 0.35); background: rgba(14, 26, 51, 0.8); color: #f4ecd8; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.dock-btn.accent { background: linear-gradient(180deg, #f2c76a, #c99f45); color: #1a1205; border-color: #ffe3a1; box-shadow: 0 0 14px rgba(242, 199, 106, 0.35); }
+.dock-btn.active { color: var(--gold); border-color: var(--gold); }
+.lod-mini { font-size: 9.5px; color: var(--text-faint); white-space: nowrap; max-width: 170px; overflow: hidden; text-overflow: ellipsis; }
+
+/* 🎬 플로팅 신의 말씀 바 + 히스토리 버블 */
+.command-bar {
+  position: absolute; left: 50%; transform: translateX(-50%);
+  bottom: calc(var(--bottom-h) + env(safe-area-inset-bottom) + 22px);
+  width: min(560px, calc(100vw - 20px)); z-index: 22;
+  display: flex; flex-direction: column; gap: 6px; pointer-events: none;
+}
+.command-bar > * { pointer-events: auto; }
+.command-input-row, .cmd-dock-row {
+  display: flex; align-items: center; gap: 5px;
+  background: rgba(6, 12, 26, 0.86); border: 1px solid rgba(214, 178, 95, 0.4);
+  border-radius: 999px; padding: 5px 6px 5px 12px;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+}
+.command-input-row:focus-within, .cmd-dock-row:focus-within { border-color: var(--gold); box-shadow: 0 0 0 2px rgba(242, 199, 106, 0.22), 0 8px 26px rgba(0, 0, 0, 0.45); }
+.cmd-icon { font-size: 14px; flex-shrink: 0; }
+#command-input, #rp-command-input {
+  flex: 1; min-width: 0; border: none; outline: none; background: transparent;
+  color: #f4ecd8; font-size: 13px; padding: 6px 2px;
+}
+#command-input::placeholder, #rp-command-input::placeholder { color: var(--text-faint); }
+.cmd-send-btn {
+  padding: 7px 13px; border-radius: 999px; font-size: 12px; font-weight: 800;
+  background: linear-gradient(180deg, #f2c76a, #c99f45); color: #1a1205; flex-shrink: 0;
+}
+.cmd-log-btn { width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--line-soft); background: rgba(14, 26, 51, 0.7); flex-shrink: 0; font-size: 13px; }
+#command-chips, #rp-command-chips { justify-content: center; row-gap: 4px; }
+#command-chips { max-height: 64px; overflow: hidden; }
+.cmd-chip {
+  font-size: 10.5px; padding: 4px 9px; border-radius: 999px; white-space: nowrap;
+  border: 1px solid var(--line-soft); background: rgba(14, 26, 51, 0.72); color: #dbe5f7;
+}
+.cmd-chip.active, .cmd-chip:hover { border-color: var(--gold); color: var(--gold); }
+.command-log {
+  max-height: 32vh; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;
+  padding: 10px; border-radius: 16px;
+  background: rgba(5, 10, 22, 0.9); border: 1px solid var(--line);
+  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.55);
+  -webkit-overflow-scrolling: touch;
+}
+.cmd-bubble { max-width: 88%; padding: 7px 11px; border-radius: 14px; font-size: 12px; line-height: 1.5; white-space: pre-wrap; }
+.cmd-user { align-self: flex-end; background: rgba(242, 199, 106, 0.16); border: 1px solid rgba(242, 199, 106, 0.4); color: #ffedc2; border-bottom-right-radius: 4px; }
+.cmd-god { align-self: flex-start; background: rgba(18, 34, 66, 0.85); border: 1px solid var(--line-soft); color: #e6edfb; border-bottom-left-radius: 4px; }
+.cmd-god.fail { border-color: rgba(255, 130, 130, 0.45); color: #ffd6d6; }
+.cmd-suggest { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+
+/* 우측 패널 상단 💬 신의 말씀 도크 (신의 권능 탭에서만 표시) */
+#powers-command-dock { display: none; flex-direction: column; gap: 5px; padding: 7px 8px; border-bottom: 1px solid rgba(214, 178, 95, 0.22); background: rgba(10, 20, 40, 0.85); flex-shrink: 0; }
+.right-tab-powers #powers-command-dock { display: flex; }
+#powers-command-dock .cmd-dock-row { padding: 3px 4px 3px 10px; }
+#powers-command-dock #rp-command-input { font-size: 12px; padding: 5px 2px; }
+#powers-command-dock .cmd-send-btn { padding: 6px 11px; font-size: 11px; }
+#powers-command-dock #rp-command-chips { justify-content: flex-start; max-height: 46px; overflow: auto; }
+
+/* 속보 배너 */
+.breaking-news {
+  position: absolute; top: calc(var(--top-h) + env(safe-area-inset-top) + 8px); left: 50%; transform: translateX(-50%);
+  z-index: 21; max-width: calc(100vw - 24px); padding: 8px 16px; border-radius: 999px;
+  background: rgba(58, 12, 12, 0.9); border: 1px solid rgba(255, 120, 100, 0.62); color: #ffe2d4;
+  font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.5); animation: toast-in 0.25s ease;
+}
+
+/* 100가지 신의 권능 섹션 */
+details.pw100-card > summary { cursor: pointer; list-style: none; margin-bottom: 0; }
+details.pw100-card > summary::-webkit-details-marker { display: none; }
+details.pw100-card[open] > summary { margin-bottom: 7px; }
+.mini-speed-row { display: flex; align-items: center; gap: 5px; margin-top: 7px; flex-wrap: wrap; }
+.mini-speed-row .pw-btn.small { padding: 4px 9px; font-size: 10.5px; }
+.pw100-list { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; max-height: 260px; overflow-y: auto; }
+.pw100-item {
+  display: grid; grid-template-columns: 26px 1fr auto; align-items: center; gap: 6px; text-align: left;
+  padding: 5px 7px; border-radius: 8px; border: 1px solid var(--line-soft); background: rgba(14, 26, 51, 0.6);
+}
+.pw100-item:hover { border-color: var(--gold); background: rgba(242, 199, 106, 0.08); }
+.pw100-n { font-size: 10px; font-weight: 800; color: var(--gold); text-align: center; }
+.pw100-name { font-size: 11.5px; color: #f1f5ff; font-weight: 600; }
+.pw100-cat { font-size: 9.5px; }
+.pw100-intro { margin-top: 5px; font-size: 10px; }
+
+/* 📖 가이드 모달 */
+#guide-backdrop {
+  position: absolute; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center;
+  background: rgba(2, 5, 12, 0.72); backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px); padding: 14px;
+}
+#guide-modal {
+  width: min(880px, 96vw); max-height: 88vh; display: flex; flex-direction: column; overflow: hidden;
+  background: linear-gradient(180deg, #101e3a, #070d1c); border: 1px solid rgba(214, 178, 95, 0.45);
+  border-radius: 16px; box-shadow: 0 24px 70px rgba(0, 0, 0, 0.72);
+}
+.guide-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid rgba(214, 178, 95, 0.22); }
+.guide-head h3 { margin: 0; font-size: 15px; color: var(--gold); }
+.guide-body { padding: 12px 14px 16px; overflow-y: auto; -webkit-overflow-scrolling: touch; flex: 1; }
+.guide-section { margin-bottom: 12px; }
+.guide-section h4 { margin: 0 0 5px; font-size: 12.5px; color: #ffe7b5; }
+.guide-section ul { margin: 0; padding-left: 18px; font-size: 12px; color: var(--text-dim); line-height: 1.75; }
+.guide-section code { background: rgba(255, 255, 255, 0.08); border: 1px solid var(--line-soft); border-radius: 5px; padding: 1px 5px; font-size: 11px; color: #ffe9c2; }
+.shortcut-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 5px 10px; font-size: 11.5px; color: var(--text-dim); }
+kbd { display: inline-block; padding: 1px 6px; margin-right: 3px; border-radius: 5px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.07); color: #ffe9c2; font-size: 10.5px; font-weight: 700; }
+.guide-modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 10px; }
+.guide-mode-card {
+  padding: 11px 12px; border-radius: 14px; border: 1px solid rgba(214, 178, 95, 0.28);
+  background: linear-gradient(180deg, rgba(20, 36, 63, 0.7), rgba(8, 14, 29, 0.7));
+  border-left: 4px solid var(--tone, var(--gold));
+  display: flex; flex-direction: column; gap: 7px;
+}
+.guide-mode-head { display: flex; align-items: center; gap: 7px; font-size: 13.5px; color: #fff2d6; }
+.guide-mode-icon { font-size: 20px; }
+.guide-mode-card ul { margin: 0; padding-left: 17px; font-size: 11.5px; color: var(--text-dim); line-height: 1.65; }
+.guide-mode-btn { margin-top: auto; padding: 8px 12px; border-radius: 10px; font-size: 12px; font-weight: 800; }
+.guide-cmd-hint { font-size: 11.5px; color: var(--text-dim); margin-bottom: 10px; line-height: 1.6; }
+
+/* 인간 시점: 생활 행동 바 */
+#hv-action-bar {
+  position: absolute; right: max(12px, env(safe-area-inset-right));
+  bottom: calc(112px + env(safe-area-inset-bottom));
+  display: flex; flex-wrap: wrap; gap: 5px; justify-content: flex-end;
+  max-width: min(420px, 48vw); pointer-events: auto;
+}
+.hv-act-btn {
+  display: inline-flex; align-items: center; gap: 4px; padding: 6px 10px; border-radius: 999px;
+  background: rgba(8, 16, 34, 0.84); border: 1px solid rgba(214, 178, 95, 0.4); color: #f0e6cc;
+  font-size: 11px; font-weight: 700; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+}
+.hv-act-btn .hv-act-icon { font-size: 13px; }
+.hv-act-btn.primary { background: linear-gradient(180deg, #f2c76a, #c99f45); color: #1a1205; border-color: #ffe3a1; }
+.hv-act-btn.gun { border-color: rgba(255, 130, 110, 0.65); color: #ffd6c8; }
+.hv-act-btn.gun.active { background: rgba(140, 30, 24, 0.9); color: #fff0e8; box-shadow: 0 0 14px rgba(255, 90, 70, 0.55); }
+.in-human-view #command-bar { bottom: calc(86px + env(safe-area-inset-bottom)); width: min(400px, 44vw); left: 44%; }
+.in-human-view #command-chips { display: none; }
+.in-human-view #hv-prompt { bottom: calc(170px + env(safe-area-inset-bottom)); }
+.in-human-view #toast-container { bottom: calc(226px + env(safe-area-inset-bottom)); }
+
+/* 토스트는 명령바 위로 */
+#toast-container { bottom: calc(var(--bottom-h) + env(safe-area-inset-bottom) + 108px); z-index: 65; }
+
+@media (max-width: 900px) {
+  .brand-mini { display: none; }
+  .hud-line { justify-content: flex-start; gap: 7px; }
+  .lod-mini { display: none; }
+  #command-chips { display: none; }
+  .in-human-view #command-bar { width: min(400px, calc(100vw - 120px)); left: 46%; }
+  #hv-action-bar { max-width: 62vw; bottom: calc(112px + env(safe-area-inset-bottom)); }
+  .hv-act-btn { padding: 5px 8px; font-size: 10px; }
+}
+@media (max-width: 700px) {
+  #clock-date { display: none; }
+  .hud-stat:nth-of-type(n+4) { display: none; }
+  #bottombar.dock { gap: 3px; padding: 5px 7px; }
+  .dock-btn { padding: 6px 9px; font-size: 11px; }
 }

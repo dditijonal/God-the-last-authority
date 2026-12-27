@@ -50,6 +50,25 @@ import { cityTemperature, getCityWeatherKey, setWeather } from '../js/sim/climat
 import {
   makeSaveRecord, saveWorld, loadWorld, deleteWorld, listWorlds, getStorageInfo
 } from '../js/storage/worldStore.js';
+import {
+  parseCommand, executeCommand, splitCommands, suggestExamples, COMMAND_EXAMPLES, EXAMPLES_GOD, EXAMPLES_HUMAN
+} from '../js/sim/commandParser.js';
+import {
+  createEffect, advanceEffects, effectProgress, warArcPoints, warArcPoint, warArcPoint as _wap,
+  warCasualtyNumber, projectileT, shakeOffset, DISASTER_VFX_DEFAULTS, EFFECT_TYPES, VFX_COLORS, slerpLatLon
+} from '../js/engine/vfx.js';
+import { surfaceDetailForDistance, computeSurfaceTier } from '../js/engine/lod.js';
+import {
+  performHumanAction, performGunShot, getAvailableHumanActions, HUMAN_ACTION_MAP,
+  JOB_ACTIONS, COMMON_ACTIONS, jobActionFor, gunSummary
+} from '../js/sim/humanActions.js';
+import {
+  POWERS100, POWERS100_CATEGORIES, findPowers100, executePower100, getPower100
+} from '../js/data/powers100.js';
+import {
+  LIFE_EVENTS, LIFE_EVENT_CATEGORIES, findLifeEvent, applyLifeEvent, rollHumanLifeEvent
+} from '../js/data/lifeEvents240.js';
+import { GUIDE_MODES, GUIDE_TABS } from '../js/ui/guideModal.js';
 
 let passed = 0;
 let failed = 0;
@@ -1137,7 +1156,7 @@ test('makeSaveRecord: 슬롯·요약·용량·JSON 본문 포함', () => {
   const w = createWorld({ seed: 103 });
   const rec = makeSaveRecord(w);
   assert.equal(rec.slot, 'gtla-main-save');
-  assert.equal(rec.appVersion, '1.0.0');
+  assert.equal(rec.appVersion, '2.0.0');
   assert.ok(rec.sizeBytes === rec.json.length && rec.sizeBytes > 10000);
   assert.equal(rec.summary.countries, w.countries.length);
   assert.equal(rec.summary.cities, w.cities.length);
@@ -1212,6 +1231,418 @@ test('통합 10년 시뮬레이션(시드 3): 시대 전환·전쟁·인물 변�
   assert.ok(w.humanStats.deaths + w.humanStats.notableBirths >= 0);
   assert.ok(getWorldStats(w).countries >= 1);
   deepFinite(w);
+});
+
+
+/* ═══════════════════════════════════════════════════════════
+   v2.0.0 — 신의 말씀 명령 해석기 · 대재난 VFX · 표면 LOD · 100권능 · 240 인생 사건
+   ═══════════════════════════════════════════════════════════ */
+section('R. 💬 신의 말씀 — 한국어 자연어 명령 해석 (30+ 문형)');
+test('구어체·조사 변형 30개 명령을 의도대로 해석', () => {
+  const w = createWorld({ seed: 101 });
+  const cases = [
+    ['서울에 운석을 떨어뜨려', 'disaster'], ['지진 일으켜', 'disaster'], ['화산 폭발', 'disaster'],
+    ['하늘에서 번개 쳐', 'disaster'], ['대홍수', 'disaster'], ['역병 퍼뜨려', 'disaster'],
+    ['핵폭발', 'disaster'], ['서울에 비 내려', 'weather'], ['서울에 눈 내려', 'weather'],
+    ['태풍 불어', 'weather'], ['가뭄', 'weather'], ['맑게 해', 'weather'],
+    ['기온 -20도로', 'temperature'], ['시간 10배속', 'set_speed'], ['시간 정지', 'set_speed'],
+    ['한국과 일본 전쟁', 'war'], ['세계대전', 'world_war'], ['내전', 'civil_war'],
+    ['전 세계 평화', 'world_peace'], ['한국과 미국 동맹', 'alliance'],
+    ['서울에 사람 5명 만들어', 'create_humans'], ['한국 인구 2배로', 'scale_population'],
+    ['살인범 등장', 'spawn_special'], ['영웅 나와라', 'spawn_special'],
+    ['과학 올려', 'science_boost'], ['전 세계 축복', 'bless'], ['서울에 산맥 만들어', 'create_terrain'],
+    ['일본 멸망시켜', 'delete'], ['오로라', 'power100'], ['복권 당첨', 'life_event'],
+    ['부활', 'revive'], ['중력 달', 'gravity'], ['서울로 이동', 'camera'],
+    ['스냅샷 저장', 'snapshot'], ['되돌리기', 'rewind'], ['세계 초기화', 'reset_world'],
+    ['가이드 열어줘', 'open_guide'], ['원수에서 화해 시나리오', 'reconcile_scenario'],
+    ['화해시켜', 'reconcile'], ['살인범이 있는 서울로 이동', 'camera']
+  ];
+  for (const [text, intent] of cases) {
+    const p = parseCommand(text, w, { viewMode: 'god' });
+    assert.equal(p.ok, true, `해석 실패: ${text}`);
+    assert.equal(p.intent, intent, `"${text}" → ${p.intent} (기대 ${intent})`);
+  }
+});
+test('해석 불가 문장은 가짜 성공 없이 예시 3개 제시 + 상태 불변', () => {
+  const w = createWorld({ seed: 102 });
+  const before = { hist: w.history.length, interv: w.stats.interventions, t: w.clock.totalSeconds, hv: w.humans.length };
+  const res = executeCommand(w, '아무말이나 지껄여봄 블라블라', { viewMode: 'god' });
+  assert.equal(res.ok, false);
+  assert.match(res.message, /아직 이해 못 한 말/);
+  assert.ok(Array.isArray(res.suggestions) && res.suggestions.length === 3);
+  assert.equal(w.history.length, before.hist);
+  assert.equal(w.stats.interventions, before.interv);
+  assert.equal(w.humans.length, before.hv);
+  const p = parseCommand('   ', w);
+  assert.equal(p.ok, false);
+  const sug = suggestExamples('운석', { viewMode: 'god' });
+  assert.equal(sug.length, 3);
+});
+test('복합 명령 분리: "하고/그리고/,/;" 최대 4개 · 외교 대상 연결은 쪼개지 않음', () => {
+  assert.equal(splitCommands('서울에 비 내리고 도쿄에 눈 내려').length, 2);
+  assert.equal(splitCommands('서울에 운석 떨어뜨리고 도쿄에 지진').length, 2);
+  assert.equal(splitCommands('서울에 비, 도쿄에 눈').length, 2);
+  assert.equal(splitCommands('한국과 일본 전쟁').length, 1);
+  assert.equal(splitCommands('한국이랑 일본 동맹').length, 1);
+  assert.equal(splitCommands('a 그리고 b 그리고 c 그리고 d 그리고 e').length, 5);
+  const w = createWorld({ seed: 103 });
+  const res = executeCommand(w, '서울에 비 내리고 도쿄에 눈 내려', { viewMode: 'god' });
+  assert.equal(res.compound, true);
+  assert.equal(res.results.length, 2);
+  assert.ok(res.results.every((r) => r.ok));
+  const seoul = w.cities.find((c) => c.name === '서울');
+  const tokyo = w.cities.find((c) => c.name === '도쿄');
+  assert.equal(getCityWeatherKey(w, seoul), 'rain');
+  assert.equal(getCityWeatherKey(w, tokyo), 'snow');
+});
+test('실행: 대재난 → 사망·VFX 좌표·역사 기록 실제 반영', () => {
+  const w = createWorld({ seed: 104 });
+  const seoul = w.cities.find((c) => c.name === '서울');
+  const beforeHist = w.history.length;
+  const res = executeCommand(w, '서울에 운석을 떨어뜨려', { viewMode: 'god' });
+  assert.equal(res.ok, true);
+  assert.ok(Array.isArray(res.vfx) && res.vfx.length >= 1);
+  assert.equal(res.vfx[0].type, 'meteor');
+  assert.ok(Math.abs(res.vfx[0].lat - seoul.lat) < 6 && Math.abs(res.vfx[0].lon - seoul.lon) < 6);
+  assert.ok(w.history.length > beforeHist);
+  for (const t of ['도쿄에 지진', '화산 폭발', '번개를 내려', '대홍수', '역병 퍼뜨려', '서울에 핵폭발']) {
+    const r = executeCommand(w, t, { viewMode: 'god' });
+    assert.equal(r.ok, true, t);
+    assert.ok(r.vfx && r.vfx.length >= 1, `${t} vfx 없음`);
+  }
+});
+test('실행: 날씨·기온·시간·중력·과학·인구·창조·스페셜·삭제·전쟁·평화·스냅샷/되돌리기', () => {
+  const w = createWorld({ seed: 105 });
+  const seoul = w.cities.find((c) => c.name === '서울');
+  assert.equal(executeCommand(w, '서울에 비 내려', { viewMode: 'god' }).ok, true);
+  assert.equal(getCityWeatherKey(w, seoul), 'rain');
+  executeCommand(w, '기온 -20도로', { viewMode: 'god' });
+  assert.equal(w.earth.temperatureOffset, -20);
+  executeCommand(w, '시간 10배속', { viewMode: 'god' });
+  assert.equal(w.clock.speed, 10); assert.equal(w.clock.paused, false);
+  executeCommand(w, '시간 정지', { viewMode: 'god' });
+  assert.equal(w.clock.paused, true);
+  executeCommand(w, '중력 달', { viewMode: 'god' });
+  assert.equal(w.earth.gravity, 1.62);
+  const sciBefore = computeAverageLevel(w.science);
+  executeCommand(w, '과학 올려', { viewMode: 'god' });
+  assert.ok(computeAverageLevel(w.science) > sciBefore);
+  const popBefore = totalPopulation(w);
+  executeCommand(w, '한국 인구 2배로', { viewMode: 'god' });
+  assert.ok(totalPopulation(w) > popBefore);
+  const nHumans = w.humans.length;
+  executeCommand(w, '서울에 사람 5명 만들어', { viewMode: 'god' });
+  assert.equal(w.humans.length, nHumans + 5);
+  const sp = executeCommand(w, '살인범 등장', { viewMode: 'god' });
+  assert.equal(sp.ok, true);
+  assert.ok(w.humans.some((h) => h.alive && h.specialRole === '살인범'));
+  const hero = executeCommand(w, '영웅 등장', { viewMode: 'god' });
+  assert.equal(hero.ok, true);
+  assert.ok(w.humans.some((h) => h.alive && h.specialRole === '영웅'));
+  const fCount = w.features.length;
+  executeCommand(w, '서울에 산맥 만들어', { viewMode: 'god' });
+  assert.ok(w.features.length > fCount);
+  const war = executeCommand(w, '한국과 일본 전쟁', { viewMode: 'god' });
+  assert.equal(war.ok, true);
+  assert.ok(activeWars(w).length >= 1);
+  const peace = executeCommand(w, '전 세계 평화', { viewMode: 'god' });
+  assert.equal(peace.ok, true);
+  assert.equal(activeWars(w).length, 0);
+  const del = executeCommand(w, '일본 멸망시켜', { viewMode: 'god' });
+  assert.equal(del.ok, true);
+  assert.equal(findCountry(w, 'jpn'), null);
+  /* 스냅샷 → 변경 → 되돌리기 */
+  const snap = executeCommand(w, '스냅샷 저장', { viewMode: 'god' });
+  assert.equal(snap.ok, true);
+  const histLen = w.history.length;
+  executeCommand(w, '전 세계에 오로라', { viewMode: 'god' });
+  executeCommand(w, '되돌리기', { viewMode: 'god' });
+  assert.equal(findCountry(w, 'jpn'), null);
+  assert.equal(w.history.length <= histLen + 2, true);
+});
+test('실행: 권능 100 키워드 · 인생 사건 · 도움말 · 원수 시나리오 · 화해', () => {
+  const w = createWorld({ seed: 106 });
+  const aur = executeCommand(w, '오로라', { viewMode: 'god' });
+  assert.equal(aur.ok, true);
+  assert.equal(w.meta.vfx.aurora, true);
+  const eye = executeCommand(w, '신의 눈', { viewMode: 'god' });
+  assert.equal(eye.ok, true);
+  assert.equal(w.meta.vfx.godEye, true);
+  const hist = executeCommand(w, '역사 한눈에', { viewMode: 'god' });
+  assert.equal(hist.openHistory, true);
+  const obs = executeCommand(w, '관찰자 모드', { viewMode: 'god' });
+  assert.ok(obs.observerMode === true || obs.ok === true);
+  const guide = executeCommand(w, '가이드 열어줘', { viewMode: 'god' });
+  assert.equal(guide.openGuide, true);
+  const leBefore = w.stats.lifeEvents || 0;
+  const le = executeCommand(w, '복권 당첨', { viewMode: 'god' });
+  assert.equal(le.ok, true);
+  assert.ok((w.stats.lifeEvents || 0) > leBefore);
+  const scen = executeCommand(w, '원수에서 화해 시나리오', { viewMode: 'god' });
+  assert.equal(scen.ok, true);
+  const a = scen.parsed ? null : null;
+  const rivalPair = w.humans.find((h) => (h.rivals || []).length > 0);
+  assert.ok(rivalPair, '원수 관계가 만들어져야 함');
+  const rel = rivalPair.relationships[rivalPair.rivals[0]];
+  assert.equal(rel.type, 'rival');
+  assert.ok(rel.opinion <= -50);
+  const rec = executeCommand(w, '화해시켜', { viewMode: 'god' });
+  assert.equal(rec.ok, true);
+  const a2 = w.humans.find((h) => h.id === rivalPair.id);
+  assert.equal((a2.rivals || []).length, 0);
+  void a;
+});
+
+section('S. ☄ 대재난 3D VFX 상태 머신');
+test('EFFECT_TYPES·색상·기본값이 모든 재난 종류에 존재', () => {
+  for (const t of EFFECT_TYPES) {
+    assert.ok(DISASTER_VFX_DEFAULTS[t], `기본값 없음: ${t}`);
+    assert.ok(VFX_COLORS[t], `색상 없음: ${t}`);
+  }
+  assert.ok(EFFECT_TYPES.length >= 8);
+});
+test('createEffect → advanceEffects: 진행률 증가, 수명 종료 시 expired, shake 반환', () => {
+  const e1 = createEffect('meteor', 37.5, 127.0, { radius: 0.05 });
+  const e2 = createEffect('earthquake', 35.6, 139.7);
+  const e3 = createEffect('lightning', 40.7, -74.0);
+  assert.ok(e1.id !== e2.id && e2.id !== e3.id);
+  assert.equal(e1.lat, 37.5); assert.ok(effectProgress(e1) === 0);
+  let list = [e1, e2, e3];
+  let totalShake = 0;
+  for (let i = 0; i < 200; i++) {
+    const adv = advanceEffects(list, 0.05);
+    list = adv.active;
+    totalShake += adv.shake;
+    if (!list.length) break;
+  }
+  assert.equal(list.length, 0, '모든 이펙트가 수명 종료 후 제거되어야 함');
+  assert.ok(totalShake > 0, '운석/지진은 카메라 흔들림을 반환해야 함');
+  assert.ok(effectProgress(e1) >= 1);
+});
+test('전쟁 아크·발사체·사상자 수치·카메라 흔들림 수식', () => {
+  const pts = warArcPoints({ lat: 37, lon: 127 }, { lat: 35, lon: 139 }, 24);
+  assert.equal(pts.length, 25);
+  assert.ok(pts[12].alt > pts[0].alt);
+  const mid = warArcPoint({ lat: 37, lon: 127 }, { lat: 35, lon: 139 }, 0.5, { altitude: 0.14 });
+  assert.ok(Math.abs(mid.lat - 36) < 1.5);
+  assert.ok(projectileT(1.23, 0.5) >= 0 && projectileT(1.23, 0.5) <= 1);
+  const s = shakeOffset(2.4, 1);
+  assert.ok(Number.isFinite(s.x) && Number.isFinite(s.y) && Number.isFinite(s.z) && Math.hypot(s.x, s.y, s.z) <= 1.01);
+  const w = createWorld({ seed: 107 });
+  const warsBefore = activeWars(w).length;
+  executeCommand(w, '한국과 일본 전쟁', { viewMode: 'god' });
+  const rel = activeWars(w)[0];
+  assert.ok(rel);
+  assert.equal(warCasualtyNumber(rel), 0);
+  rel.war = rel.war || {};
+  rel.war.casualtiesA = 1200; rel.war.casualtiesB = 800;
+  assert.ok(warCasualtyNumber(rel) >= 2000);
+  void warsBefore;
+  const sl = slerpLatLon({ lat: 0, lon: 0 }, { lat: 0, lon: 90 }, 0.5);
+  assert.ok(Math.abs(sl.lat) < 0.5 && Math.abs(sl.lon - 45) < 1);
+});
+
+section('T. 🔍 표면 확대 LOD (지형 → 도시 → 사람)');
+test('거리 2.6 / 1.9 / 1.45 임계값과 단계별 표시 항목', () => {
+  assert.equal(computeSurfaceTier(3.2), 0);
+  assert.equal(computeSurfaceTier(2.3), 1);
+  assert.equal(computeSurfaceTier(1.7), 2);
+  assert.equal(computeSurfaceTier(1.3), 3);
+  const d0 = surfaceDetailForDistance(3.2);
+  const d1 = surfaceDetailForDistance(2.3);
+  const d2 = surfaceDetailForDistance(1.7);
+  const d3 = surfaceDetailForDistance(1.3);
+  assert.equal(d0.terrain, false); assert.equal(d0.cities, false); assert.equal(d0.people, false);
+  assert.equal(d1.terrain, true); assert.equal(d1.cities, false);
+  assert.equal(d2.terrain, true); assert.equal(d2.cities, true); assert.equal(d2.people, false);
+  assert.equal(d3.terrain, true); assert.equal(d3.cities, true); assert.equal(d3.people, true);
+  assert.equal(d3.warArcs, true); assert.equal(d3.routes, true);
+  assert.ok(d3.terrainScale >= d2.terrainScale && d2.terrainScale >= d1.terrainScale);
+  assert.ok(d3.cityScale >= d2.cityScale);
+  assert.ok(typeof d3.label === 'string' && d3.label.length > 0);
+});
+
+section('U. 💑 가족(결혼·출산) · 인간 행동 · 총기');
+test('가족 행동: 결혼 + 2세 탄생 (지능·재능·도시·가계 상속, 역사 기록 등록)', () => {
+  const w = createWorld({ seed: 108 });
+  const parent = w.humans.find((h) => h.alive && h.age >= 20 && h.age <= 55 && h.cityId && !h.family.spouseId);
+  assert.ok(parent, '부모 후보 없음');
+  const nBefore = w.humans.length;
+  const histBefore = w.history.length;
+  const res = performHumanAction(w, parent, 'family', {});
+  assert.equal(res.ok, true, res.message);
+  assert.ok(w.humans.length > nBefore, '자녀가 실제로 생성되어야 함');
+  assert.ok(w.history.length > histBefore);
+  assert.ok(parent.family.spouseId, '배우자 링크');
+  const child = w.humans[w.humans.length - 1];
+  assert.equal(child.age, 0);
+  assert.ok(child.family.parentIds.includes(parent.id));
+  assert.ok(child.family.parentIds.length === 2);
+  assert.equal(child.cityId, parent.cityId);
+  assert.ok(Math.abs(child.intelligence - ((parent.intelligence + findHuman(w, parent.family.spouseId).intelligence) / 2)) < 15);
+  assert.ok(child.talents.length >= 1);
+  assert.equal(child.job, '어린이');
+  assert.ok((w.humanStats.notableBirths || 0) >= 1);
+  assert.ok((w.humanStats.marriages || 0) >= 1);
+});
+test('신의 말씀 "교배/결혼해/쌍둥이/출산" → 가족 행동 연결', () => {
+  const w = createWorld({ seed: 109 });
+  const h = w.humans.find((x) => x.alive && x.age >= 20 && x.age <= 50 && x.cityId);
+  const n0 = w.humans.length;
+  const r1 = executeCommand(w, '교배', { viewMode: 'human', humanId: h.id });
+  assert.equal(r1.ok, true, r1.message);
+  assert.ok(w.humans.length > n0);
+  for (const t of ['결혼해', '아이 낳아', '아기 만들어', '출산', '쌍둥이']) {
+    const p = parseCommand(t, w, { viewMode: 'human', humanId: h.id });
+    assert.equal(p.intent, 'human_action', t);
+    assert.equal(p.actionId, 'family', t);
+  }
+});
+test('인간 행동 목록: 직업 행동 우선 + 공통 행동(가족·일·운동·공부·대화·강도…)', () => {
+  const w = createWorld({ seed: 110 });
+  const h = w.humans.find((x) => x.alive && x.age >= 20 && x.cityId);
+  const list = getAvailableHumanActions(h);
+  assert.ok(list.length >= 7);
+  assert.equal(list[0].id, jobActionFor(h).id);
+  assert.ok(list.some((a) => a.id === 'family'));
+  assert.ok(list.some((a) => a.id === 'work'));
+  assert.ok(list.some((a) => a.id === 'exercise'));
+  assert.ok(list.some((a) => a.id === 'rob'));
+  assert.ok(COMMON_ACTIONS.length >= 7 && JOB_ACTIONS.length >= 8);
+  for (const id of ['work', 'exercise', 'meal', 'study', 'talk', 'rob', 'politics', 'preach', 'research', 'patrol', 'trade', 'farm', 'labor', 'heal', 'create', 'teach', 'explore']) {
+    assert.ok(HUMAN_ACTION_MAP[id], `행동 정의 없음: ${id}`);
+  }
+});
+test('행동 실행: 일·운동·공부 등이 실제 수치를 변화시킴', () => {
+  const w = createWorld({ seed: 111 });
+  const h = w.humans.find((x) => x.alive && x.age >= 20 && x.age <= 45 && x.cityId);
+  const wealth0 = h.wealth || 0;
+  const rWork = performHumanAction(w, h, 'work', {});
+  assert.equal(rWork.ok, true, rWork.message);
+  assert.ok((h.wealth || 0) > wealth0, '일 → 재산 증가');
+  const health0 = h.health; const mood0 = h.mood;
+  const rEx = performHumanAction(w, h, 'exercise', {});
+  assert.equal(rEx.ok, true);
+  assert.ok(h.health >= health0 && h.mood >= mood0);
+  const intel0 = h.intelligence;
+  performHumanAction(w, h, 'study', {});
+  assert.ok(h.intelligence >= intel0);
+  assert.ok(rEx.reaction && rEx.animation);
+});
+test('총기: 살인범 제압 · 일반 NPC 사격 · 빗나감 세 가지 결과', () => {
+  const w = createWorld({ seed: 112 });
+  const shooter = w.humans.find((h) => h.alive && h.age >= 18);
+  const sp = Powers.powerSpawnSpecial(w, { role: '살인범', cityId: shooter.cityId, silent: true });
+  assert.equal(sp.ok, true, sp.message);
+  const criminal = sp.human;
+  assert.equal(criminal.specialRole, '살인범');
+  const resC = performGunShot(w, shooter, { npcHumanId: criminal.id, npcName: criminal.name, isNpc: true, isCriminal: true }, {});
+  assert.equal(resC.ok, true, resC.message);
+  assert.equal(resC.hitType, 'criminal');
+  assert.equal(criminal.subdued, true);
+  assert.equal(criminal.job, '수감자');
+  const victim = w.humans.find((h) => h.alive && h.id !== shooter.id && h.id !== criminal.id);
+  const resN = performGunShot(w, shooter, { npcHumanId: victim.id, npcName: victim.name, isNpc: true, isCriminal: false }, {});
+  assert.equal(resN.ok, true);
+  assert.equal(resN.hitType, 'npc');
+  assert.ok(resN.reaction && resN.animation === 'shoot');
+  const resM = performGunShot(w, shooter, { isNpc: false, isCriminal: false }, {});
+  assert.equal(resM.hitType, 'miss');
+  assert.ok(resM.ok !== false, '빗나감도 정직한 결과를 반환');
+  const gs = gunSummary(shooter);
+  assert.equal(gs.shooter, shooter.name);
+  assert.equal(typeof gs.ammo, 'number');
+});
+
+section('V. 💯 신의 권능 100가지 · 🎲 인생 사건 240가지');
+test('권능 100: 번호 1~100 유일, 카테고리·키워드·설명·실행 함수 완비', () => {
+  assert.equal(POWERS100.length, 100);
+  const nums = new Set(POWERS100.map((p) => p.n));
+  assert.equal(nums.size, 100);
+  for (let i = 1; i <= 100; i++) assert.ok(nums.has(i), `권능 번호 누락: ${i}`);
+  assert.ok(POWERS100_CATEGORIES.length >= 8);
+  for (const p of POWERS100) {
+    assert.ok(p.name && p.desc && p.category, `권능 ${p.n} 필드 누락`);
+    assert.ok(Array.isArray(p.keywords) && p.keywords.length >= 1);
+    assert.equal(typeof p.execute, 'function');
+  }
+  assert.equal(getPower100(1).n, 1);
+  assert.ok(findPowers100('오로라').length >= 1);
+  assert.equal(findPowers100('ㅁㄴㅇㄹㅁㄴㅇㄹ').length, 0);
+});
+test('권능 100 전부 실행 무예외 · 결과 계약(ok) 반환', () => {
+  const w = createWorld({ seed: 113 });
+  const target = { kind: 'human', id: w.humans.find((h) => h.alive).id };
+  let okCount = 0;
+  for (const p of POWERS100) {
+    const argMap = { 84: '테스트', 85: '#ff5a5a', 19: 25, 29: 5, 30: 2, 49: 8, 66: 3, 48: '화가', 18: '기억', 68: '예언' };
+    let r;
+    try {
+      r = executePower100(w, p.n, target, argMap[p.n] !== undefined ? argMap[p.n] : null);
+    } catch (e) {
+      assert.fail(`권능 ${p.n}(${p.name}) 예외: ${e.message}`);
+    }
+    assert.ok(r && typeof r.ok === 'boolean', `권능 ${p.n} 결과 계약 위반`);
+    assert.ok(typeof r.message === 'string' && r.message.length > 0, `권능 ${p.n} 메시지 없음`);
+    if (r.ok) okCount++;
+  }
+  assert.ok(okCount >= 80, `성공 권능이 너무 적음: ${okCount}/100`);
+  assert.ok(w.stats.interventions >= 25, `interventions=${w.stats.interventions}`);
+  deepFinite(w);
+});
+test('인생 사건 240: 개수·ID 유일·카테고리·필드 무결성', () => {
+  assert.equal(LIFE_EVENTS.length, 240);
+  const ids = new Set(LIFE_EVENTS.map((e) => e.id));
+  assert.equal(ids.size, 240);
+  const cats = new Set(LIFE_EVENTS.map((e) => e.category));
+  assert.ok(cats.size >= 15, `카테고리 ${cats.size}`);
+  assert.equal(LIFE_EVENT_CATEGORIES.length, cats.size);
+  for (const ev of LIFE_EVENTS) {
+    assert.ok(ev.name && ev.text && ev.category && ev.icon, `사건 ${ev.id} 필드 누락`);
+    assert.ok(['human', 'city', 'country', 'world'].includes(ev.scope), `사건 ${ev.id} scope`);
+    assert.ok(Array.isArray(ev.keywords) && ev.keywords.length >= 1);
+    assert.ok(ev.effects && typeof ev.effects === 'object');
+  }
+  const f = findLifeEvent('복권 당첨');
+  assert.ok(f && f.event && f.event.name.includes('복권'));
+});
+test('인생 사건 240 전부 적용 무예외 · 대상 유효 시 대부분 성공', () => {
+  const w = createWorld({ seed: 114 });
+  const adults = w.humans.filter((h) => h.alive);
+  const youth = adults.find((h) => h.age < 18) || adults[0];
+  const adult = adults.find((h) => h.age >= 18) || adults[0];
+  const senior = adults.find((h) => h.age >= 60) || adult;
+  const student = adults.find((h) => h.age >= 7 && h.age < 18) || youth;
+  const city = w.cities.find((c) => c.name === '서울') || w.cities[0];
+  const country = findCountry(w, city.countryId) || w.countries[0];
+  let ok = 0;
+  for (const ev of LIFE_EVENTS) {
+    const human = ev.cond === 'senior' ? senior : ev.cond === 'youth' ? youth : ev.cond === 'student' ? student : adult;
+    let r;
+    try { r = applyLifeEvent(w, ev, { human, city, country }); }
+    catch (e) { assert.fail(`사건 ${ev.id}(${ev.name}) 예외: ${e.message}`); }
+    assert.ok(r && typeof r.ok === 'boolean', `사건 ${ev.id} 결과 계약`);
+    if (r.ok) ok++;
+  }
+  assert.ok(ok >= 220, `성공 사건 ${ok}/240`);
+  assert.ok((w.stats.lifeEvents || 0) >= 220);
+  deepFinite(w);
+});
+
+section('W. 📖 가이드 모드 · UI 상수');
+test('추천 플레이 모드 6종(전쟁·문명·재난·인간·평화·원수→화해)과 원탭 액션', () => {
+  assert.equal(GUIDE_TABS.length, 3);
+  assert.equal(GUIDE_MODES.length, 6);
+  const ids = GUIDE_MODES.map((m) => m.id);
+  for (const id of ['war', 'civ', 'disaster', 'life', 'peace', 'reconcile']) assert.ok(ids.includes(id), `모드 누락: ${id}`);
+  for (const m of GUIDE_MODES) {
+    assert.ok(m.action.startsWith('guide-start-'), m.action);
+    assert.ok(m.title && m.lines.length >= 2 && m.button);
+  }
+  const rec = GUIDE_MODES.find((m) => m.id === 'reconcile');
+  assert.ok(rec.title.includes('화해') && rec.icon.includes('🤝'));
+  assert.ok(COMMAND_EXAMPLES.length >= 20);
+  assert.ok(EXAMPLES_HUMAN.includes('일해') && EXAMPLES_GOD.includes('서울에 운석을 떨어뜨려'));
 });
 
 console.log(`\n결과: ${failed === 0 ? '✅ 전체 통과' : '❌ 실패'} — 통과 ${passed}건 / 실패 ${failed}건`);

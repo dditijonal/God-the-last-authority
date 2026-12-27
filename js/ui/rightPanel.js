@@ -28,6 +28,7 @@ import { getWorldStats, listSnapshots, getRelativeTime, formatBytes } from '../s
 import { secondsToParts } from '../sim/time.js';
 import { formatLatLon } from '../sim/geo.js';
 import { WEBGPU_NOTE } from '../config/constants.js';
+import { POWERS100, POWERS100_CATEGORIES } from '../data/powers100.js';
 import {
   esc, fmtInt, fmtPop, fmtNum, fmtMoney, fmtUsd, pct, barHtml, shortDate
 } from './dom.js';
@@ -317,6 +318,7 @@ export function htmlHumanTab(app) {
     <div class="card-title">👤 ${esc(h.name)}
       <span class="tag ${h.alive ? '' : 'danger'}" data-live="human-status">${h.alive ? '생존' : '사망 (' + esc(h.deathCause || '') + ')'}</span>
       ${h.isLeader ? '<span class="tag gold">👑 지도자</span>' : ''}
+      ${h.specialRole ? `<span class="tag ${/살인범|범죄자|악당/.test(h.specialRole) ? 'danger' : 'gold'}">${/살인범|범죄자|악당/.test(h.specialRole) ? '🔪' : '⭐'} ${esc(h.specialRole)}</span>` : ''}
     </div>
     <div class="kv-grid">
       <div class="kv"><span>나이 / 성별</span><b><span data-live="human-age">${h.age}</span>세 · ${h.gender === 'male' ? '남' : '여'}</b></div>
@@ -335,6 +337,9 @@ export function htmlHumanTab(app) {
     <div class="btn-row">
       <button class="btn-small" data-action="fly-selected">🎯 위치로 이동</button>
       <button class="btn-small" data-action="act-enter-human-view">🚶 이 인간 시점으로 진입</button>
+      <button class="btn-small" data-action="act-family" data-human="${h.id}">💑 결혼·출산</button>
+      <button class="btn-small" data-action="act-make-rival" data-human="${h.id}">⚔ 원수로</button>
+      <button class="btn-small" data-action="act-reconcile" data-human="${h.id}">🤝 화해</button>
     </div>
   </div>
 
@@ -554,7 +559,40 @@ export function htmlPowersTab(app) {
     <label class="check-row"><input id="pw-weather-global" type="checkbox" data-change="weather-global-change" ${state.weatherGlobal ? 'checked' : ''} /> 날씨를 <b>전 세계</b>에 적용</label>
     <div class="hint-line">현재 선택: ${esc(selectedLabel)} · 현재 좌표: ${loc ? esc(loc.label) : '없음'}</div>
     ${state.createMode ? `<div class="arm-banner">🧭 <b>${esc(createModeLabel(state.createMode))}</b> — 지구를 탭하세요. <button class="btn-small danger" data-action="cancel-create-mode">취소</button></div>` : ''}
+    <div class="mini-speed-row">
+      <span class="dim">상세 배속</span>
+      <button class="pw-btn small ${!w.clock.paused && w.clock.speed === 2 ? 'active' : ''}" data-action="set-speed" data-speed="2">2x</button>
+      <button class="pw-btn small ${!w.clock.paused && w.clock.speed === 5 ? 'active' : ''}" data-action="set-speed" data-speed="5">5x</button>
+      <button class="pw-btn small" data-action="act-snapshot">💾 스냅샷</button>
+    </div>
   </div>
+
+  <details class="card power-card pw100-card" ${state.pw100Open ? 'open' : ''} data-change="pw100-toggle">
+    <summary class="card-title">💯 신의 권능 100가지 <span class="dim">(${POWERS100.length}개)</span></summary>
+    <div class="search-row">
+      <input id="pw100-search" type="search" placeholder="권능 검색 (예: 오로라, 시간, 부활…)" value="${esc(state.pw100Search || '')}" data-input="pw100-search" autocomplete="off" />
+      <button class="btn-small" data-action="act-power100-random">🎲 랜덤</button>
+    </div>
+    <div class="chip-row wrap">
+      <button class="cmd-chip ${!state.pw100Cat ? 'active' : ''}" data-action="pw100-cat" data-cat="">전체</button>
+      ${POWERS100_CATEGORIES.map((c) => `<button class="cmd-chip ${state.pw100Cat === c ? 'active' : ''}" data-action="pw100-cat" data-cat="${esc(c)}">${esc(c)}</button>`).join('')}
+    </div>
+    <div class="pw100-list">
+      ${(() => {
+        const q = (state.pw100Search || '').trim();
+        const list = POWERS100.filter((p) => {
+          if (state.pw100Cat && p.category !== state.pw100Cat) return false;
+          if (!q) return true;
+          return p.name.includes(q) || p.desc.includes(q) || p.keywords.some((k) => k.includes(q) || q.includes(k));
+        });
+        if (!list.length) return '<div class="hint-line">검색 결과가 없습니다.</div>';
+        return list.slice(0, 100).map((p) => `<button class="pw100-item" data-action="act-power100" data-n="${p.n}" title="${esc(p.desc)}">
+          <span class="pw100-n">${p.n}</span><span class="pw100-name">${esc(p.name)}</span><span class="pw100-cat dim">${esc(p.category)}</span>
+        </button>`).join('');
+      })()}
+    </div>
+    <details class="pw100-intro"><summary class="dim">권능 목록은 출력되지 않고 카드에서 눌러 실행됩니다 · 총 ${POWERS100.length}개</summary></details>
+  </details>
 
   <div class="card power-card">
     <div class="card-title">✨ 창조</div>

@@ -1,16 +1,16 @@
 /*
  * GOD: THE LAST AUTHORITY — 전역 상수 / 설정
- * PHASE 1~7 통합 버전 v1.0.0
+ * PHASE 1~7 통합 + v2.0.0 대업그레이드 (신의 말씀·대재난 VFX·표면 LOD·인간 행동)
  * 모든 값은 실제 시뮬레이션·렌더링 엔진이 직접 참조합니다.
  */
 
-export const VERSION = '1.0.0';
+export const VERSION = '2.0.0';
 export const APP_TITLE = 'GOD: THE LAST AUTHORITY';
 export const SCHEMA_VERSION = 1;
 export const SAVE_KEY = 'gtla-main-save';
 export const DB_NAME = 'gtla-world-db';
 export const DB_STORE = 'worlds';
-export const CACHE_VERSION_NAME = 'gtla-v1.0.0';
+export const CACHE_VERSION_NAME = 'gtla-v2.0.0';
 
 /* ── 시간 시스템 ─────────────────────────────────────────────
  * 1x = 실제 1초에 게임 시간 1시간 (3600초).
@@ -90,7 +90,18 @@ export const LOD = {
   globe: { high: 1.75, medium: 3.2 },       // <= high: 고, <= medium: 중, 그 외: 저
   object: { high: 0.55, medium: 1.55 },     // 카메라→도시 표면 지점 거리
   marker: { hiddenDot: -0.02, dimDot: 0.12 }, // 후면 컬링(법선·시선 내적)
-  humanMarkerLimit: 12
+  humanMarkerLimit: 12,
+  /* 지구 표면 확대 LOD (카메라 → 지구 중심 거리): 2.6 → 1.9 → 1.45 */
+  surface: { terrain: 2.6, city: 1.9, people: 1.45 }
+};
+
+/* ── v2.0.0: 대재난 VFX · 표면 LOD 한도 ───────────────────── */
+export const VFX_LIMITS = {
+  maxActive: 24,
+  maxRouteLights: 48,
+  maxPeopleInstances: 240,
+  warArcSegments: 28,
+  warArcAltitude: 0.14
 };
 
 /* ── 날씨 ───────────────────────────────────────────────────── */

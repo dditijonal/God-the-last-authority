@@ -1,10 +1,10 @@
 /*
  * GOD: THE LAST AUTHORITY — Service Worker (PWA 오프라인 캐시)
- * 버전: gtla-v1.0.0 · 외부 CDN 없이 같은 출처 파일만 캐시합니다 (Three.js는 로컬 벤더).
+ * 버전: gtla-v2.0.0 · 외부 CDN 없이 같은 출처 파일만 캐시합니다 (Three.js는 로컬 벤더).
  * 코드를 수정해 배포할 때는 CACHE_VERSION 문자열을 올려 주세요.
  */
-const CACHE_VERSION = 'gtla-v1.0.0';
-const RUNTIME_CACHE = 'gtla-runtime-v1.0.0';
+const CACHE_VERSION = 'gtla-v2.0.0';
+const RUNTIME_CACHE = 'gtla-runtime-v2.0.0';
 
 const APP_SHELL = [
   './',
@@ -29,6 +29,13 @@ const APP_SHELL = [
   './js/sim/powers.js',
   './js/sim/worldState.js',
   './js/sim/engine.js',
+  './js/sim/humanActions.js',
+  './js/sim/commandParser.js',
+  './js/engine/vfx.js',
+  './js/engine/sound.js',
+  './js/data/powers100.js',
+  './js/data/lifeEvents240.js',
+  './js/ui/guideModal.js',
   './js/engine/disposal.js',
   './js/engine/lod.js',
   './js/engine/adaptive.js',

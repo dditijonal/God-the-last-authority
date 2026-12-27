@@ -1,7 +1,7 @@
 {
   "name": "GOD: THE LAST AUTHORITY",
   "short_name": "GOD",
-  "description": "3D 신 시뮬레이션 게임 — 지구·인간·문명을 창조하고 신의 절대 권능으로 세계를 이끄는 무료 웹 게임 (PHASE 1~7 통합 v1.0.0)",
+  "description": "3D 신 시뮬레이션 게임 — 지구·인간·문명을 창조하고 신의 절대 권능과 신의 말씀으로 세계를 이끄는 무료 웹 게임 (PHASE 1~7 통합 v2.0.0)",
   "lang": "ko",
   "id": "./index.html",
   "start_url": "./index.html",
@@ -10,7 +10,11 @@
   "orientation": "any",
   "background_color": "#02040a",
   "theme_color": "#05070d",
-  "categories": ["games", "simulation", "entertainment"],
+  "categories": [
+    "games",
+    "simulation",
+    "entertainment"
+  ],
   "icons": [
     {
       "src": "./icons/icon-192.png",

@@ -53,7 +53,7 @@ export class SimulationEngine {
 
     /* 지구 자전: 게임 하루에 1바퀴 */
     if (w.settings && w.settings.earthRotation) {
-      w.earth.rotation = (w.earth.rotation + (gameSeconds / DAY) * Math.PI * 2) % (Math.PI * 2);
+      w.earth.rotation = (w.earth.rotation + (gameSeconds / DAY) * Math.PI * 2 * (w.earth.rotationSpeed || 1)) % (Math.PI * 2);
     }
 
     stepClimate(w, gameSeconds);

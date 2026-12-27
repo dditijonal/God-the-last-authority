@@ -4,7 +4,7 @@
  * 1) 모든 JS 모듈 구문 검사 (node --check)
  * 2) 상대 import 경로 존재 + 외부 CDN/HTTP 의존 0건 확인 (무료·무서버 원칙)
  * 3) index.html 참조 파일 + script module 경로 존재
- * 4) sw.js CACHE_VERSION = gtla-v1.0.0, APP_SHELL 무결성(모든 런타임 파일 포함)
+ * 4) sw.js CACHE_VERSION = gtla-v2.0.0, APP_SHELL 무결성(모든 런타임 파일 포함)
  * 5) manifest.json 유효성 + 아이콘 PNG 실제 크기(192/512) 확인
  * 6) 정적 버튼 배선: index.html 의 모든 <button> 이 id 또는 data-action 을 갖고,
  *    모든 data-action 이름이 main.js 의 action('...') 레지스트리에 등록되어 있는지 확인
@@ -106,7 +106,7 @@ console.log(`  index.html 로컬 참조: ${refCount}개`);
 section('4. sw.js PWA 캐시 무결성');
 const swSrc = readFileSync(join(ROOT, 'sw.js'), 'utf8');
 const cv = swSrc.match(/const CACHE_VERSION\s*=\s*'([^']+)'/);
-if (!cv || cv[1] !== 'gtla-v1.0.0') fail(`sw.js CACHE_VERSION 이 gtla-v1.0.0 이 아님: ${cv ? cv[1] : '없음'}`);
+if (!cv || cv[1] !== 'gtla-v2.0.0') fail(`sw.js CACHE_VERSION 이 gtla-v2.0.0 이 아님: ${cv ? cv[1] : '없음'}`);
 else ok();
 const shellMatch = swSrc.match(/APP_SHELL\s*=\s*\[([\s\S]*?)\];/);
 if (shellMatch) {
@@ -233,8 +233,11 @@ const required = [
   'js/engine/lod.js', 'js/engine/adaptive.js', 'js/engine/rendererState.js', 'js/engine/proceduralMath.js',
   'js/engine/disposal.js',
   'js/storage/worldStore.js',
+  'js/sim/humanActions.js', 'js/sim/commandParser.js',
+  'js/data/powers100.js', 'js/data/lifeEvents240.js',
+  'js/engine/vfx.js', 'js/engine/sound.js',
   'js/ui/dom.js', 'js/ui/labels.js', 'js/ui/globeControls.js', 'js/ui/leftPanel.js', 'js/ui/rightPanel.js',
-  'js/ui/hud.js', 'js/ui/humanViewUI.js',
+  'js/ui/hud.js', 'js/ui/humanViewUI.js', 'js/ui/guideModal.js',
   'scripts/check.mjs', 'scripts/test.mjs'
 ];
 for (const r of required) {
@@ -254,14 +257,14 @@ ok();
 section('9. 버전 · 문서');
 try {
   const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
-  if (pkg.version !== '1.0.0') fail(`package.json version 이 1.0.0 이 아님: ${pkg.version}`); else ok();
+  if (pkg.version !== '2.0.0') fail(`package.json version 이 2.0.0 이 아님: ${pkg.version}`); else ok();
   if (pkg.type !== 'module') fail('package.json type: module 아님'); else ok();
   if (!pkg.scripts || !pkg.scripts.check || !pkg.scripts.test) fail('package.json scripts check/test 누락'); else ok();
 } catch (e) { fail('package.json 파싱 실패: ' + e.message); }
 const readmePath = join(ROOT, 'README_KO.md');
 if (existsSync(readmePath)) {
   const rd = readFileSync(readmePath, 'utf8');
-  for (const kw of ['PHASE 1', 'PHASE 7', 'iPad', 'GitHub Pages', 'IndexedDB', '실제 기준', '절차 생성', 'WebGPU']) {
+  for (const kw of ['PHASE 1', 'PHASE 7', 'iPad', 'GitHub Pages', 'IndexedDB', '실제 기준', '절차 생성', 'WebGPU', 'v2.0.0', '신의 말씀', '단축키']) {
     if (!rd.includes(kw)) fail(`README_KO.md 에 "${kw}" 안내 누락`);
     else ok();
   }

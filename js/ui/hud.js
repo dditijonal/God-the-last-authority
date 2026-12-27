@@ -74,7 +74,8 @@ export function updateTopBar(app) {
     const wk = targetCity ? getCityWeatherKey(w, targetCity) : w.weather.global;
     const wt = weatherTypeOf(wk);
     const temp = targetCity ? ` · ${cityTemperature(w, targetCity, parts)}℃` : '';
-    const text = `LOD ${s.globe} · 근접 정착지 ${s.nearSettlements} / 중거리 ${s.midSettlements} · ${wt.icon} ${wt.label}${temp}`;
+    const tierLabel = ['지구 전체', '표면 지형', '도시 스카이라인', '사람·항로'][s.surfaceTier || 0] || '';
+    const text = `LOD ${s.globe} · ${tierLabel} · ${wt.icon} ${wt.label}${temp} · 전쟁 ${s.wars || 0}`;
     if (lodEl.textContent !== text) lodEl.textContent = text;
   }
 }
@@ -87,6 +88,8 @@ export function applyPanelVisibility(app) {
   body.classList.toggle('right-collapsed', !!st.rightCollapsed);
   body.classList.toggle('observe-mode', !!st.observe);
   body.classList.toggle('in-human-view', st.viewMode === 'human');
+  body.classList.toggle('right-tab-powers', st.rightTab === 'powers');
+  body.classList.toggle('left-tab-' + (st.leftTab || 'summary'), true);
   const lt = document.getElementById('btn-left-toggle');
   if (lt) lt.classList.toggle('active', !st.leftCollapsed);
   const rt = document.getElementById('btn-right-toggle');

@@ -19,6 +19,7 @@ import { secondsToParts, DAY, HOUR } from './time.js';
 import { logEvent } from './history.js';
 import { weatherModifiers, cityTemperature } from './climate.js';
 import { scienceEffects } from './science.js';
+import { rollHumanLifeEvent, rollWorldLifeEvent } from '../data/lifeEvents240.js';
 
 export const YEAR_SECONDS = 365 * DAY;
 
@@ -275,6 +276,7 @@ function hourlyTick(world) {
   const year = parts.year;
 
   for (const h of alive) {
+    if (h.frozen) { h.action = '시간 정지'; continue; }
     if (hour >= 0 && hour < 6) {
       h.action = '수면';
       continue;
@@ -340,6 +342,95 @@ function hourlyTick(world) {
       h.action = '휴식';
     }
   }
+  specialHourly(world, alive);
+}
+
+/* ── v2.0.0: 특수 인물(살인범·영웅·혁명가 등) 실시간 시뮬레이션 ── */
+export const CRIMINAL_SPECIAL_ROLES = ['살인범', '연쇄살인범', '범죄자', '악당'];
+export function isCriminalHuman(h) {
+  return !!(h && h.alive && CRIMINAL_SPECIAL_ROLES.includes(h.specialRole) && !h.subdued);
+}
+
+function specialHourly(world, alive) {
+  const criminals = alive.filter(isCriminalHuman);
+  if (!criminals.length) return;
+  const year = secondsToParts(world.clock.totalSeconds).year;
+  for (const c of criminals) {
+    if (!isCriminalHuman(c)) continue;
+    const city = findCity(world, c.cityId);
+    if (!city) continue;
+    city.crime = clamp(round((city.crime || 0) + ((c.danger || 40) / 80) * 0.35, 1), 0, 100);
+    const chance = 0.012 + ((c.danger || 40) / 100) * 0.02;
+    if (!randChance(world, chance)) continue;
+    const victims = alive.filter((o) => o.id !== c.id && o.cityId === c.cityId && o.alive && !isCriminalHuman(o) && o.age >= 12);
+    if (!victims.length) continue;
+    /* 영웅이 같은 도시에 있으면 제압 시도 */
+    const hero = alive.find((o) => o.cityId === c.cityId && o.specialRole === '영웅' && o.alive);
+    if (hero && randChance(world, 0.6)) {
+      const dmg = randInt(world, 15, 35);
+      c.health = clamp(round(c.health - dmg, 1), 1, 100);
+      hero.fame = (hero.fame || 0) + 6;
+      addMemory(hero, year, `살인범 ${c.name}의 습격을 막아냈다`);
+      if (c.health <= 20) {
+        killHuman(world, c, `영웅 ${hero.name}에게 제압당해 사망`);
+        city.crime = Math.max(0, round((city.crime || 0) - 25, 1));
+        logEvent(world, {
+          type: 'human', title: `🦸 영웅 ${hero.name}, 살인범 ${c.name} 제압`,
+          text: `${city.name}의 영웅 ${hero.name}이(가) 살인범 ${c.name}과(와) 맞서 싸워 도시를 지켰다.`,
+          cityId: city.id, countryId: city.countryId, humanIds: [hero.id, c.id], place: city.name, importance: 4
+        });
+      } else {
+        logEvent(world, {
+          type: 'human', title: `🦸 영웅 ${hero.name}, 살인범 습격 저지`,
+          text: `${city.name}에서 영웅 ${hero.name}이(가) 살인범 ${c.name}의 습격을 막아냈다.`,
+          cityId: city.id, countryId: city.countryId, humanIds: [hero.id, c.id], place: city.name, importance: 3
+        });
+      }
+      continue;
+    }
+    const victim = victims[Math.floor(rand(world) * victims.length)];
+    const dmg = randInt(world, 25, 60);
+    victim.health = clamp(round(victim.health - dmg, 1), 1, 100);
+    c.danger = clamp((c.danger || 40) + 2, 0, 100);
+    city.crime = clamp(round((city.crime || 0) + 3, 1), 0, 100);
+    const country = city.countryId ? findCountry(world, city.countryId) : null;
+    if (country) country.stability = clamp(round((country.stability || 50) - 1.5, 1), 1, 100);
+    addMemory(victim, year, `살인범 ${c.name}의 습격을 당했다`);
+    if (victim.health <= 15) {
+      killHuman(world, victim, `살인범 ${c.name}의 습격으로 사망`);
+      logEvent(world, {
+        type: 'human', title: `🔪 연쇄 살인 — ${city.name}`,
+        text: `살인범 ${c.name}이(가) ${victim.name}(${victim.job})을(를) 살해했다. ${city.name}이(가) 공포에 떨고 있다.`,
+        cityId: city.id, countryId: city.countryId, humanIds: [c.id, victim.id], place: city.name, importance: 5
+      });
+    } else {
+      logEvent(world, {
+        type: 'human', title: `🔪 습격 사건 — ${city.name}`,
+        text: `살인범 ${c.name}이(가) ${victim.name}을(를) 공격해 크게 다치게 했다.`,
+        cityId: city.id, countryId: city.countryId, humanIds: [c.id, victim.id], place: city.name, importance: 3
+      });
+    }
+  }
+}
+
+function specialDaily(world) {
+  for (const city of world.cities || []) {
+    city.crime = clamp(round((city.crime || 0) - 0.8, 1), 0, 100);
+  }
+  for (const h of world.humans || []) {
+    if (!h.alive) continue;
+    const city = findCity(world, h.cityId);
+    if (!city) continue;
+    if (isCriminalHuman(h)) {
+      city.crime = clamp(round((city.crime || 0) + 2.5, 1), 0, 100);
+      const killed = Math.round((city.population || 0) * 0.0001);
+      city.population = Math.max(500, city.population - killed);
+      const c = city.countryId ? findCountry(world, city.countryId) : null;
+      if (c) c.population = Math.max(1000, c.population - killed);
+    } else if (h.specialRole === '영웅') {
+      city.crime = Math.max(0, round((city.crime || 0) - 2, 1));
+    }
+  }
 }
 
 function marry(world, a, b, year) {
@@ -379,7 +470,9 @@ function dailyTick(world) {
   const gravityDeathMul = gravity > 15 ? 1.12 : gravity < 5 ? 0.95 : 1;
 
   /* 나이 갱신 + 노화·건강·자연사 */
+  const lifespanMul = (world.meta && world.meta.lifespanMul) || 1;
   for (const h of alive) {
+    if (h.frozen) continue;
     const newAge = computeAge(h, world.clock.totalSeconds);
     h.age = newAge;
     if (newAge > 40) h.health = clamp(round(h.health - (newAge > 70 ? 0.012 : 0.004) + gravityHealthDay, 3), 1, 100);
@@ -390,9 +483,9 @@ function dailyTick(world) {
     if (h.age === 72 && h.job !== '은퇴자' && h.job !== '정치인' && h.job !== '성직자') h.job = '은퇴자';
     h.socialStatus = socialStatusFor(h.job, h.wealth, h.isLeader);
     /* 자연사/병사 판정 */
-    const pYear = mortality(h.age, h.health);
+    const pYear = mortality(h.age, h.health) / Math.max(0.2, lifespanMul);
     const pDay = 1 - Math.exp(-pYear / 365);
-    if (randChance(world, pDay)) {
+    if (!h.immortal && randChance(world, pDay)) {
       killHuman(world, h, h.health < 25 ? '병사' : '자연사');
     }
   }
@@ -478,6 +571,18 @@ function dailyTick(world) {
     world.stats.births += births;
     world.stats.deaths += deaths;
   }
+  specialDaily(world);
+  autoLifeEvents(world);
+}
+
+/* v2.0.0: 240가지 인생 사건 자동 발생 (일별 확률) */
+function autoLifeEvents(world) {
+  if (!world.meta || world.meta.autoLifeEvents === false) return;
+  for (const h of world.humans || []) {
+    if (!h.alive || h.frozen) continue;
+    if (randChance(world, 0.0016)) rollHumanLifeEvent(world, h);
+  }
+  if (randChance(world, 0.003)) rollWorldLifeEvent(world);
 }
 
 export function stepHumans(world, gameSeconds) {

@@ -169,6 +169,7 @@ export function advanceScienceDay(world) {
 }
 
 export function stepScience(world, gameSeconds) {
+  if (world.meta && world.meta.techFrozen) return;
   world.simAcc = world.simAcc || {};
   world.simAcc.science = (world.simAcc.science || 0) + gameSeconds;
   let iterations = 0;

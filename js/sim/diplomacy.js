@@ -4,7 +4,7 @@
  * 모든 관계는 world.diplomacy.relations(정렬된 국가 쌍 키)에 저장됩니다.
  */
 import { INITIAL_RELATIONS } from '../data/earthLocations.js';
-import { SIM_INTERVALS } from '../config/constants.js';
+import { SIM_INTERVALS, GOVERNMENTS, GOVERNMENT_KEYS } from '../config/constants.js';
 import { rand, randInt, randChance, clamp, round } from './rng.js';
 import { DAY } from './time.js';
 import { logEvent } from './history.js';
@@ -412,8 +412,37 @@ export function advanceDiplomacyMonth(world) {
       }
     }
   }
+  advanceCivilWars(world);
   recomputeTradeBonuses(world);
   refreshAtWar(world);
+}
+
+/* v2.0.0: 내전 진행 — 인구·경제·안정도 악화, 8개월 또는 안정도 붕괴 시 정부 교체로 종결 */
+export function advanceCivilWars(world) {
+  for (const c of world.countries || []) {
+    if (!c.civilWar) continue;
+    const cw = c.civilWar;
+    cw.months = (cw.months || 0) + 1;
+    const dead = Math.max(50, Math.round((c.population || 0) * 0.004));
+    c.population = Math.max(1000, (c.population || 0) - dead);
+    cw.casualties = (cw.casualties || 0) + dead;
+    c.stability = clamp(round((c.stability || 30) - 2, 1), 1, 100);
+    c.economy.gdp = round(c.economy.gdp * 0.985, 2);
+    c.warDamage = clamp((c.warDamage || 0) + 0.03, 0, 1);
+    if (cw.months >= 8 || c.stability <= 8) {
+      const oldGov = c.government;
+      const govs = GOVERNMENT_KEYS.filter((g) => g !== oldGov && g !== 'council');
+      const newGov = govs[Math.floor(rand(world) * govs.length)] || 'democracy';
+      c.government = newGov;
+      c.stability = clamp(round((c.stability || 20) + 25, 1), 5, 100);
+      c.civilWar = null;
+      logEvent(world, {
+        type: 'revolution', title: `${c.name} 내전 종결 — ${GOVERNMENTS[oldGov].label} → ${GOVERNMENTS[newGov].label}`,
+        text: `${cw.months}개월간 이어진 ${c.name} 내전이 막을 내렸다. 반란 세력이 정권을 잡아 ${GOVERNMENTS[newGov].label} 정부가 수립되었다. 누적 사망 ${(cw.casualties || 0).toLocaleString()}명.`,
+        countryId: c.id, place: c.name, importance: 5
+      });
+    }
+  }
 }
 
 export function stepDiplomacy(world, gameSeconds) {

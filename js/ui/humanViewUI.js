@@ -3,6 +3,8 @@
  */
 import { esc, toast } from './dom.js';
 import { $ } from './dom.js';
+import { getAvailableHumanActions, jobActionFor } from '../sim/humanActions.js';
+import { findHuman } from '../sim/humans.js';
 
 const JOY_RADIUS = 44;
 
@@ -76,6 +78,26 @@ export function updateHumanViewHud(app) {
   }
   const promptEl = $('hv-prompt');
   if (promptEl && promptEl.textContent !== info.prompt) promptEl.textContent = info.prompt;
+  renderHumanActionBar(app);
+}
+
+/* 💑 생활 행동 바 (직업 행동 · 일 · 운동 · 공부 · 대화 · 강도 · 결혼·출산 + 총기) */
+export function renderHumanActionBar(app) {
+  const bar = $('hv-action-bar');
+  if (!bar) return;
+  const hv = app.humanView;
+  if (!hv || app.state.viewMode !== 'human') return;
+  const h = findHuman(app.world, app.state.humanViewHumanId) || hv.human;
+  if (!h) return;
+  const actions = getAvailableHumanActions(h);
+  const primary = jobActionFor(h);
+  const equipped = !!hv.gunEquipped;
+  const html = actions.map((a) => `<button class="hv-act-btn ${primary && a.id === primary.id ? 'primary' : ''}" data-action="hv-action" data-id="${a.id}" title="${esc(a.desc || '')}"><span class="hv-act-icon">${a.icon}</span><span>${esc(a.label)}</span></button>`).join('')
+    + `<button class="hv-act-btn gun ${equipped ? 'active' : ''}" data-action="hv-gun" data-mode="${equipped ? 'fire' : 'equip'}" title="총 들기 / 쏘기 (PC: G 들기 · F 발사)">${equipped ? '🔫 발사' : '🔫 총기'}</button>`;
+  if (bar.dataset.stamp !== html) {
+    bar.innerHTML = html;
+    bar.dataset.stamp = html;
+  }
 }
 
 let dialogTimer = null;
